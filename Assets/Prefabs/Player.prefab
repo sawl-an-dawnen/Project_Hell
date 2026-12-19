@@ -1,0 +1,263 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1001}
+  - component: {fileID: 1002}
+  - component: {fileID: 1003}
+  - component: {fileID: 1004}
+  - component: {fileID: 1005}
+  - component: {fileID: 1006}
+  - component: {fileID: 1007}
+  - component: {fileID: 1008}
+  - component: {fileID: 1009}
+  - component: {fileID: 1010}
+  - component: {fileID: 1011}
+  - component: {fileID: 1012}
+  m_Layer: 0
+  m_Name: Player
+  m_TagString: Untagged
+  m_IsActive: 1
+--- !u!4 &1001
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!114 &1002
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 423e0e4a10d8a66468f4c2c054bcdd5c, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  startingWeapon: {fileID: 1005}
+  weaponCatalog:
+  - {fileID: 1003}
+  - {fileID: 1004}
+  - {fileID: 1006}
+  - {fileID: 1007}
+  - {fileID: 1008}
+  - {fileID: 1009}
+  - {fileID: 1010}
+  - {fileID: 1011}
+  - {fileID: 1012}
+  maxHealth: 7
+  moveSpeed: 5
+  pickupRange: 3
+  moveAcceleration: 26
+  moveBraking: 20
+  dashDistance: 2.6
+  dashDuration: 0.16
+  dashCooldown: 0.55
+  dashSteeringLimit: 22
+  dashSteeringSpeed: 270
+  dashExitMomentum: 0.55
+  dashGhostSpacing: 0.36
+  dashGhostLifetime: 0.24
+  bumperHoldDelay: 0.24
+--- !u!114 &1003
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: e79d6c6bae7546279bbfc8855b2f2697, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  displayName: Ember Ray
+  cooldown: 0.42
+  power: 1
+  damage: 1
+  range: 6
+  rays: 1
+  spread: 12
+  color: {r: 1, g: 0.58, b: 0.21, a: 1}
+--- !u!114 &1004
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: e79d6c6bae7546279bbfc8855b2f2697, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  displayName: Burst
+  cooldown: 0.72
+  power: 2
+  damage: 1
+  range: 3.8
+  rays: 3
+  spread: 12
+  color: {r: 1, g: 0.81, b: 0.36, a: 1}
+--- !u!114 &1005
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 84c625c12c994d4bb1367a4f77a446d2, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  displayName: Ember Bolt
+  cooldown: 0.42
+  power: 1
+  damage: 1
+  speed: 12
+  range: 12
+  color: {r: 1, g: 0.62, b: 0.24, a: 1}
+--- !u!114 &1006
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: e79d6c6bae7546279bbfc8855b2f2697, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  displayName: Lance
+  cooldown: 0.9
+  power: 2
+  damage: 2
+  range: 9
+  rays: 1
+  spread: 12
+  color: {r: 0.82, g: 0.61, b: 1, a: 1}
+--- !u!114 &1007
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 84c625c12c994d4bb1367a4f77a446d2, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  displayName: Shatterbolt
+  cooldown: 1.15
+  power: 3
+  damage: 2
+  speed: 8
+  range: 9
+  color: {r: 1, g: 0.49, b: 0.28, a: 1}
+  splitProjectiles: 6
+--- !u!114 &1008
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 57445d8d7def45e1b83ac28cabdaf6fb, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  effect: 0
+  displayName: Thread Beam
+  cooldown: 0.36
+  power: 2
+  damage: 1
+  range: 6
+  color: {r: 0.67, g: 0.83, b: 1, a: 0.85}
+--- !u!114 &1009
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: a69c4b911c064d7ebb1fd530eb08ade1, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  displayName: Chain Lightning
+  cooldown: 0.96
+  power: 3
+  damage: 2
+  range: 7
+  jumpRadius: 2.8
+  jumps: 3
+  color: {r: 0.72, g: 0.9, b: 1, a: 1}
+--- !u!114 &1010
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 57445d8d7def45e1b83ac28cabdaf6fb, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  effect: 1
+  displayName: Cinder Aura
+  cooldown: 0.62
+  power: 2
+  damage: 1
+  range: 1.65
+  color: {r: 1, g: 0.45, b: 0.23, a: 0.55}
+--- !u!114 &1011
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 57445d8d7def45e1b83ac28cabdaf6fb, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  effect: 2
+  displayName: Orbit Ember
+  cooldown: 0.16
+  power: 2
+  damage: 1
+  range: 1.9
+  orbitHitRadius: 0.48
+  orbitSpeed: 230
+  color: {r: 1, g: 0.72, b: 0.28, a: 0.95}
+--- !u!114 &1012
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: be010aa60f4243b0ab971e87ad9f0304, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  displayName: Tracer Round
+  cooldown: 0.48
+  power: 2
+  damage: 1
+  speed: 22
+  range: 15
+  color: {r: 0.45, g: 0.97, b: 0.75, a: 1}
+  tracerLength: 0.95

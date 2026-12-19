@@ -1,0 +1,73 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1001}
+  - component: {fileID: 1002}
+  - component: {fileID: 1003}
+  m_Layer: 0
+  m_Name: Seeker
+  m_TagString: Untagged
+  m_IsActive: 1
+--- !u!4 &1001
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!114 &1002
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 31abd3545ad84587b3bde6d309a396a2, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  threat: 5
+  maxHealth: 8
+  experience: 6
+  speed: 1.6
+  radius: 0.29
+  color: {r: 1, g: 0.39, b: 0.73, a: 1}
+  steering: {fileID: 1003}
+--- !u!114 &1003
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 315622fa437a4fb1a64cd44c647a8c20, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  shotType: 2
+  preferredDistance: 5.8
+  retreatDistance: 3.1
+  firingRange: 9
+  shotCooldown: 3.1
+  projectileSpeed: 5.2
+  projectileRange: 13
+  damage: 1
+  maxLeadTime: 1.25
+  homingTurnSpeed: 55
+  slowRadius: 1.6
+  slowDuration: 3.5
+  slowMultiplier: 0.5
+  shotColor: {r: 1, g: 0.55, b: 0.84, a: 1}
