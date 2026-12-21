@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace ProjectHell
 {
-    public sealed class SeekingWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, IWeaponStats
+    public sealed class SeekingWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, IWeaponStats, IWeaponVisual, IWeaponFireProfile
     {
         [SerializeField] private string displayName = "Tracer Round";
         [SerializeField] private float cooldown = 0.48f;
@@ -15,6 +15,10 @@ namespace ProjectHell
         [SerializeField] private Color color = new Color(0.45f, 0.97f, 0.75f);
         private IUpgrade[] upgrades;
 
+        [SerializeField] private Sprite heldSprite;
+        [SerializeField] private WeaponFireProfile fireProfile = new WeaponFireProfile();
+        public Sprite HeldSprite => heldSprite;
+        public WeaponFireProfile FireProfile => fireProfile;
         public string DisplayName => displayName;
         public float Cooldown => cooldown;
         public int Power => power;

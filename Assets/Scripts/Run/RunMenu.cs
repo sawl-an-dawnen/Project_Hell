@@ -28,6 +28,16 @@ namespace ProjectHell
                 Move(1);
         }
 
+        internal void SetOption(int index, string label) => options[index] = label;
+
+        internal static Vector2 ScreenPointer(Mouse mouse)
+        {
+            Vector2 position = mouse.position.ReadValue();
+            return new Vector2(position.x, Screen.height - position.y);
+        }
+
+        internal float Bottom(Rect placement) => Panel(placement).yMax;
+
         public int ReadChoice(out Gamepad device, Rect? placement = null, Func<Gamepad, bool> acceptsDevice = null)
         {
             device = null;
@@ -58,7 +68,7 @@ namespace ProjectHell
             Mouse mouse = acceptsKeyboard ? Mouse.current : null;
             if (mouse?.leftButton.wasPressedThisFrame == true)
             {
-                Vector2 pointer = LoadoutMenu.ScreenPointer(mouse);
+                Vector2 pointer = RunMenu.ScreenPointer(mouse);
                 Rect panel = Panel(placement);
                 for (int index = 0; index < options.Length; index++)
                     if (index != disabled && Option(panel, index).Contains(pointer))

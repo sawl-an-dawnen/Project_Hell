@@ -13,10 +13,10 @@ namespace ProjectHell
         public int Width { get; }
         public int Height { get; }
 
-        private ArenaLayout(int roomWidth, int roomHeight)
+        private ArenaLayout(int width, int height)
         {
-            Width = 3 * roomWidth + 2;
-            Height = 3 * roomHeight + 2;
+            Width = width;
+            Height = height;
             floor = new bool[Width, Height];
             corridor = new bool[Width, Height];
             islands = new bool[Width, Height];
@@ -44,12 +44,19 @@ namespace ProjectHell
         public bool IsCorridor(int x, int y) => corridor[x, y];
         public bool IsIsland(int x, int y) => islands[x, y];
 
+        public static ArenaLayout HeavenShop()
+        {
+            var layout = new ArenaLayout(17, 13);
+            layout.AddRoom(new Room(1, 1, 15, 11, 1, 1));
+            return layout;
+        }
+
         public static ArenaLayout Generate(int seed, int islandCount, int roomWidth = 13, int roomHeight = 9)
         {
             roomWidth = Math.Max(13, roomWidth);
             roomHeight = Math.Max(9, roomHeight);
             var random = new Random(seed);
-            var layout = new ArenaLayout(roomWidth, roomHeight);
+            var layout = new ArenaLayout(3 * roomWidth + 2, 3 * roomHeight + 2);
             int startWidth = roomWidth - 2;
             int startHeight = roomHeight - 2;
             layout.AddRoom(new Room(layout.Width / 2 - startWidth / 2, layout.Height / 2 - startHeight / 2,

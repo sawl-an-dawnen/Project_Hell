@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace ProjectHell
 {
-    public sealed class ChainLightningWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, IWeaponStats
+    public sealed class ChainLightningWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, IWeaponStats, IWeaponVisual, IWeaponFireProfile
     {
         [SerializeField] private string displayName = "Chain Lightning";
         [SerializeField] private float cooldown = 0.96f;
@@ -15,6 +15,10 @@ namespace ProjectHell
         [SerializeField] private Color color = new Color(0.72f, 0.9f, 1f);
         private IUpgrade[] upgrades;
 
+        [SerializeField] private Sprite heldSprite;
+        [SerializeField] private WeaponFireProfile fireProfile = new WeaponFireProfile();
+        public Sprite HeldSprite => heldSprite;
+        public WeaponFireProfile FireProfile => fireProfile;
         public string DisplayName => displayName;
         public float Cooldown => cooldown;
         public int Power => power;
@@ -22,6 +26,7 @@ namespace ProjectHell
         public IReadOnlyList<IUpgrade> Upgrades => upgrades ??= new IUpgrade[]
         {
             new RankedUpgrade($"{DisplayName}: damage +1", 3, () => damage++),
+            new RankedUpgrade($"{DisplayName}: range +2", 3, () => range += 2f),
             new RankedUpgrade($"{DisplayName}: jump distance +0.5", 3, () => jumpRadius += 0.5f),
             new RankedUpgrade($"{DisplayName}: +1 chain jump", 2, () => jumps++),
             new RankedUpgrade($"{DisplayName}: cooldown -10%", 3, () => cooldown *= 0.9f)

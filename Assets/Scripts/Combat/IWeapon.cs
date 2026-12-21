@@ -15,6 +15,11 @@ namespace ProjectHell
         System.Collections.Generic.IReadOnlyList<IUpgrade> Upgrades { get; }
     }
 
+    public interface IWeaponVisual
+    {
+        Sprite HeldSprite { get; }
+    }
+
     public interface IRangedWeapon : IWeapon
     {
         float Range { get; }
@@ -47,13 +52,16 @@ namespace ProjectHell
     public readonly struct WeaponContext
     {
         public Vector2 Origin { get; }
+        public Vector2 PlayerOrigin { get; }
         public Vector2 Direction { get; }
         public WeaponCombat Combat { get; }
         public int DamageBonus { get; }
 
-        public WeaponContext(Vector2 origin, Vector2 direction, WeaponCombat combat, int damageBonus = 0)
+        public WeaponContext(Vector2 origin, Vector2 direction, WeaponCombat combat, int damageBonus = 0,
+            Vector2? playerOrigin = null)
         {
             Origin = origin;
+            PlayerOrigin = playerOrigin ?? origin;
             Direction = direction;
             Combat = combat;
             DamageBonus = damageBonus;

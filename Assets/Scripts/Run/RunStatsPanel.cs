@@ -13,6 +13,47 @@ namespace ProjectHell
         private int page;
         private float scroll;
         private string summary;
+        private string pageLabel = "Players";
+
+        internal void CaptureControls()
+        {
+            pages.Clear();
+            page = 0;
+            scroll = 0f;
+            summary = "Controls\nIn the pause menu, click an option or use Up / Down and Enter / A.";
+            pageLabel = "Devices";
+            pages.Add(("Mouse + keys", new List<(string, string, bool)>
+            {
+                ("Regular combat", "", true),
+                ("Move / aim", "WASD / Mouse", false),
+                ("Forward pattern", "Both hands aim at the reticle", false),
+                ("Fire left / right hand (hold)", "Right / Left mouse button", false),
+                ("Dash / cycle firing pattern", "Space / F", false),
+                ("Pause / resume", "Esc or click Pause / Esc", false),
+                ("Swap left / right during loot break", "Q / E near a weapon", false),
+                ("Start next round early", "N during intermission", false),
+                ("Turret mode · Movement and dash disabled", "", true),
+                ("Enter / exit", "T", false),
+                ("Aim active hand (right on entry)", "Mouse", false),
+                ("Lock aim and switch hands", "Middle mouse button", false),
+                ("Fire left / right hand (hold)", "Right / Left mouse button", false)
+            }));
+            pages.Add(("Controller", new List<(string, string, bool)>
+            {
+                ("Regular combat", "", true),
+                ("Move / aim", "Left / Right stick", false),
+                ("Forward pattern", "Both hands assist inside the aim lane", false),
+                ("Fire left / right hand (hold)", "LT / RT", false),
+                ("Dash / cycle firing pattern", "A (South) / B (East)", false),
+                ("Pause / resume", "Start", false),
+                ("Swap left / right during loot break", "LB / RB near a weapon", false),
+                ("Start next round early", "View / Select during intermission", false),
+                ("Turret mode · Movement and dash disabled", "", true),
+                ("Enter / exit", "Click right stick (R3)", false),
+                ("Aim left / right hand", "Left / Right stick", false),
+                ("Fire left / right hand (hold)", "LT / RT", false)
+            }));
+        }
 
         internal void Capture(IReadOnlyList<PlayerController> players, LevelConductor conductor, int seed)
         {
@@ -39,13 +80,17 @@ namespace ProjectHell
                     rows.Add(("None earned", "", false));
 
                 rows.Add(("Weapons", "", true));
-                foreach (WeaponLoadout.Entry entry in player.OwnedWeapons)
+                for (int hand = 0; hand < 2; hand++)
                 {
+                    WeaponLoadout.Entry entry = player.EquippedEntry(hand);
+                    if (entry == null)
+                        continue;
                     IWeapon weapon = entry.Weapon;
-                    string slot = player.EquippedWeapon(0) == weapon ? "Equipped left" :
-                        player.EquippedWeapon(1) == weapon ? "Equipped right" :
-                        entry.Hand == 0 ? "Left reserve" : entry.Hand == 1 ? "Right reserve" : "Stowed";
+                    string slot = hand == 0 ? "Left hand" : "Right hand";
                     rows.Add((weapon.DisplayName, slot, true));
+                    rows.Add(("Rarity / level", $"{entry.RarityName} / {entry.Level}", false));
+                    foreach (StatLine stat in entry.Profile.ReadStats())
+                        rows.Add((stat.Label, stat.Value, false));
                     float interval = weapon.Cooldown * player.WeaponCooldownScale;
                     rows.Add(("Fire interval", $"{interval:0.##} s", false));
                     rows.Add(("Power rating", $"{weapon.Power}", false));
@@ -96,7 +141,7 @@ namespace ProjectHell
             Mouse mouse = Mouse.current;
             if (mouse != null)
             {
-                Vector2 pointer = LoadoutMenu.ScreenPointer(mouse);
+                Vector2 pointer = RunMenu.ScreenPointer(mouse);
                 if (mouse.leftButton.wasPressedThisFrame)
                     for (int index = 0; index < pages.Count; index++)
                         if (Tab(panel, index).Contains(pointer))
@@ -158,7 +203,7 @@ namespace ProjectHell
             }
 
             GUI.Label(new Rect(panel.x + 12f, panel.yMax - 24f, panel.width - 24f, 20f),
-                "Scroll: wheel / PgUp / PgDn / right stick   |   Players: Tab / LB / RB");
+                $"Scroll: wheel / PgUp / PgDn / right stick   |   {pageLabel}: Tab / LB / RB");
         }
 
         private void ChangePage(int direction)

@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace ProjectHell
 {
-    public sealed class SustainedWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, ISustainedWeapon, IWeaponStats
+    public sealed class SustainedWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, ISustainedWeapon, IWeaponStats, IWeaponVisual, IWeaponFireProfile
     {
         private enum Effect { Beam, Aura, Orbit }
 
@@ -20,6 +20,10 @@ namespace ProjectHell
         private SpriteRenderer visual;
         private IUpgrade[] upgrades;
 
+        [SerializeField] private Sprite heldSprite;
+        [SerializeField] private WeaponFireProfile fireProfile = new WeaponFireProfile();
+        public Sprite HeldSprite => heldSprite;
+        public WeaponFireProfile FireProfile => fireProfile;
         public string DisplayName => displayName;
         public float Cooldown => cooldown;
         public int Power => power;
@@ -50,7 +54,7 @@ namespace ProjectHell
                     context.Combat.ResolveShot(context.Origin, context.Direction, range, hitDamage, out _);
                     break;
                 case Effect.Aura:
-                    context.Combat.DamageArea(context.Origin, range, hitDamage);
+                    context.Combat.DamageArea(context.PlayerOrigin, range, hitDamage);
                     break;
                 case Effect.Orbit:
                     context.Combat.DamageArea(OrbitPosition(context), orbitHitRadius, hitDamage);
@@ -62,7 +66,7 @@ namespace ProjectHell
         {
             if (visual == null)
             {
-                visual = SquareVisual.Create(context.Combat.transform, displayName, Vector2.zero, Vector2.one, color,
+                visual = SquareVisual.Create(context.Combat.EffectsRoot, displayName, Vector2.zero, Vector2.one, color,
                     effect == Effect.Aura ? 0 : 3);
                 if (effect != Effect.Beam)
                     visual.sprite = CircleSprite.Get();
@@ -76,7 +80,7 @@ namespace ProjectHell
                     WeaponCombat.SetLine(visual, context.Origin, context.Origin + context.Direction * distance, 0.12f);
                     break;
                 case Effect.Aura:
-                    visual.transform.position = context.Origin;
+                    visual.transform.position = context.PlayerOrigin;
                     visual.transform.localScale = Vector2.one * (range * 2f);
                     break;
                 case Effect.Orbit:
@@ -107,7 +111,7 @@ namespace ProjectHell
         private Vector2 OrbitPosition(WeaponContext context)
         {
             float angle = Time.time * orbitSpeed * Mathf.Deg2Rad;
-            return context.Combat.ClearOrbitPosition(context.Origin, new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)), range);
+            return context.Combat.ClearOrbitPosition(context.PlayerOrigin, new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)), range);
         }
 
         private void OnDestroy()

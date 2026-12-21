@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace ProjectHell
 {
-    public sealed class TracerWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, IWeaponStats
+    public sealed class TracerWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, IWeaponStats, IWeaponVisual, IWeaponFireProfile
     {
         [SerializeField] private string displayName = "Ember";
         [SerializeField, Min(0f)] private float cooldown = 0.42f;
@@ -15,6 +15,10 @@ namespace ProjectHell
         [SerializeField] private Color color = Color.yellow;
         private IUpgrade[] upgrades;
 
+        [SerializeField] private Sprite heldSprite;
+        [SerializeField] private WeaponFireProfile fireProfile = new WeaponFireProfile();
+        public Sprite HeldSprite => heldSprite;
+        public WeaponFireProfile FireProfile => fireProfile;
         public string DisplayName => displayName;
         public float Cooldown => cooldown;
         public int Power => power;
@@ -27,13 +31,11 @@ namespace ProjectHell
             {
                 new RankedUpgrade($"{DisplayName}: damage +1", 3, () => damage++),
                 new RankedUpgrade($"{DisplayName}: range +2", 3, () => range += 2f),
-                new RankedUpgrade($"{DisplayName}: cooldown -10%", 3, () => cooldown *= 0.9f)
+                new RankedUpgrade($"{DisplayName}: cooldown -10%", 3, () => cooldown *= 0.9f),
+                new RankedUpgrade($"{DisplayName}: +1 ray", 2, () => rays++)
             };
             if (rays > 1)
-            {
                 options.Add(new RankedUpgrade($"{DisplayName}: tighter spread", 3, () => spread *= 0.8f));
-                options.Add(new RankedUpgrade($"{DisplayName}: +1 ray", 2, () => rays++));
-            }
             return options.ToArray();
         }
 

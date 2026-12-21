@@ -280,12 +280,3 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   playerPrefab: {fileID: 1002, guid: 9d5c491699c948f6b18a4dd788f37278, type: 3}
-  arenas:
-  - label: Sample Arena
-    scenePath: Assets/Scenes/SampleScene.unity
-  - label: Wide Arena
-    scenePath: Assets/Scenes/WideArena.unity
-  - label: Hard Arena
-    scenePath: Assets/Scenes/HardArena.unity
-  - label: Random Seed Arena
-    scenePath: Assets/Scenes/RandomArena.unity

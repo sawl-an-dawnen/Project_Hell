@@ -7,6 +7,7 @@ namespace ProjectHell
     internal static class RunSceneLoader
     {
         internal const string StartScene = "Assets/Scenes/StartMenu.unity";
+        internal const string StandardArena = "Assets/Scenes/Standard.unity";
         private static string pendingScene;
         private static RunSetup pendingSetup;
 
@@ -29,6 +30,16 @@ namespace ProjectHell
             int buildIndex = SceneUtility.GetBuildIndexByScenePath(path);
             if (buildIndex < 0)
             {
+#if UNITY_EDITOR
+                if (path == "Assets/Scenes/TestAndDebug.unity")
+                {
+                    pendingScene = setup == null ? null : path;
+                    pendingSetup = setup;
+                    UnityEditor.SceneManagement.EditorSceneManager.LoadSceneInPlayMode(path,
+                        new LoadSceneParameters(LoadSceneMode.Single));
+                    return true;
+                }
+#endif
                 Debug.LogWarning($"Add {path} to the build scene list before opening it from the menu.");
                 return false;
             }

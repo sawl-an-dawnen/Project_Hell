@@ -2,12 +2,39 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
+using UnityEngine.Serialization;
 
 namespace ProjectHell
 {
     public sealed class PlayerController : MonoBehaviour
     {
         internal const float CollisionRadius = 0.3f;
+        [Header("Player Sprites")]
+        [SerializeField] private Sprite head;
+        [SerializeField] private Sprite bodySprite;
+        [SerializeField] private Sprite leftArmSprite;
+        [SerializeField] private Sprite rightArmSprite;
+        [SerializeField] private Sprite leftLegMoveForward;
+        [SerializeField] private Sprite leftLegMoveBack;
+        [SerializeField] private Sprite rightLegMoveForward;
+        [SerializeField] private Sprite rightLegMoveBack;
+        [Header("Sprite Renderers")]
+        [SerializeField] private SpriteRenderer headVisual;
+        [FormerlySerializedAs("bodyVisual")]
+        [SerializeField] private SpriteRenderer upperBodyVisual;
+        [SerializeField] private LowerBodyMotion.Leg leftLeg = new LowerBodyMotion.Leg();
+        [SerializeField] private LowerBodyMotion.Leg rightLeg = new LowerBodyMotion.Leg();
+        [SerializeField] private SpriteRenderer leftArmVisual;
+        [SerializeField] private SpriteRenderer rightArmVisual;
+        [SerializeField] private SpriteRenderer leftWeaponVisual;
+        [SerializeField] private SpriteRenderer rightWeaponVisual;
+        [SerializeField, Range(0f, 90f)] private float torsoTwistLimit = 90f;
+        [SerializeField, Range(0f, 90f)] private float armSwingLimit = 90f;
+        [SerializeField, Min(0f)] private float aimAssistPadding = 0.25f;
+        [SerializeField, Min(0.5f)] private float aimAssistDistance = 8f;
+        [SerializeField, Range(0f, 15f)] private float turretAimAssistAngle = 3f;
+        [SerializeField, Min(1f)] private float bodyTurnSpeed = 720f;
+        [SerializeField, Min(1f)] private float armTurnSpeed = 1080f;
         [SerializeField] private MonoBehaviour startingWeapon;
         [SerializeField] private MonoBehaviour[] weaponCatalog;
         [SerializeField, Min(1)] private int maxHealth = 7;
@@ -23,10 +50,16 @@ namespace ProjectHell
         [SerializeField, Range(0f, 1f)] private float dashExitMomentum = 0.55f;
         [SerializeField, Min(0.05f)] private float dashGhostSpacing = 0.36f;
         [SerializeField, Min(0.01f)] private float dashGhostLifetime = 0.24f;
-        [SerializeField, Min(0.05f)] private float bumperHoldDelay = 0.24f;
+        [SerializeField] private Color dashGhostStartColor = new Color(0.45f, 0.9f, 1f, 0.56f);
+        [SerializeField] private Color dashGhostEndColor = new Color(0.62f, 0.31f, 0.92f, 0f);
+        [SerializeField] private Color scarfColor = new Color(0.78f, 0.13f, 0.24f, 1f);
+        [SerializeField] private Vector2 scarfAnchor = new Vector2(-0.2f, 0f);
+        [SerializeField, Min(0f)] private float scarfLength = 0.94f;
+        [FormerlySerializedAs("scarfWidth")]
+        [SerializeField, Min(0.01f)] private float scarfAttachedWidth = 0.125f;
+        [SerializeField, Min(0.01f)] private float scarfTipWidth = 0.054f;
 
         private readonly WeaponLoadout loadout = new WeaponLoadout();
-        private readonly LoadoutMenu loadoutMenu = new LoadoutMenu();
         private readonly int[] upgradeRanks = new int[(int)PlayerUpgrade.Count];
         private MapGenerationController map;
         private WeaponCombat combat;
@@ -34,6 +67,16 @@ namespace ProjectHell
         private Camera arenaCamera;
         private Gamepad gamepad;
         private Vector2 facing = Vector2.right;
+        private Vector2 leftAim = Vector2.right;
+        private Vector2 rightAim = Vector2.right;
+        private bool turretMode;
+        private bool dashedThisFrame;
+        private Vector2 previousPosition;
+        private enum FirePattern { Forward, Split, FrontBack }
+        private FirePattern firePattern;
+        private bool mouseAimsLeft;
+        private SpriteRenderer leftGuide;
+        private SpriteRenderer rightGuide;
         private Vector2 moveVelocity;
         private Vector2 dashDirection;
         private float dashSteeringAngle;
@@ -41,13 +84,61 @@ namespace ProjectHell
         private float dashReadyAt;
         private float distanceToGhost;
         private float damageReadyAt;
-        private Transform aimMarker;
+        private SpriteRenderer leftArm;
+        private SpriteRenderer rightArm;
+        private HeldWeaponArt leftWeaponArt;
+        private HeldWeaponArt rightWeaponArt;
         private SpriteRenderer body;
+        private Color bodyTint;
+        private Vector3 bodyOffset;
+        private Vector3 leftShoulderOffset;
+        private Vector3 rightShoulderOffset;
+        private Quaternion leftArmArtRotation;
+        private Quaternion rightArmArtRotation;
+        private Quaternion bodyPose;
+        private Vector3 headOffset;
+        private Quaternion headPose;
+        private float lowerHeading;
+        private float lowerTargetHeading;
+        private float torsoTwist;
+        private bool backpedaling;
+        private LowerBodyMotion lowerBodyMotion;
+        private ScarfTrail scarf;
+        private float leftArmSwing;
+        private float rightArmSwing;
+        private Vector2 leftShotHeading = Vector2.right;
+        private Vector2 rightShotHeading = Vector2.right;
         private Color playerColor;
         private int health;
-        private int bumperHand = -1;
-        private float bumperPressedAt;
-        private bool bumperMenuOpen;
+        private readonly struct HeldWeaponArt
+        {
+            private readonly SpriteRenderer renderer;
+            private readonly Sprite fallback;
+            private readonly Vector3 offset;
+            private readonly Quaternion restRotation;
+
+            internal HeldWeaponArt(SpriteRenderer renderer, Transform root, Transform shoulder)
+            {
+                this.renderer = renderer;
+                fallback = renderer != null ? renderer.sprite : null;
+                offset = renderer != null ? root.InverseTransformPoint(renderer.transform.position) -
+                    root.InverseTransformPoint(shoulder.position) : Vector3.zero;
+                restRotation = renderer != null ? renderer.transform.localRotation : Quaternion.identity;
+            }
+
+            internal void Pose(IWeapon weapon, Transform shoulder, Vector2 heading)
+            {
+                if (renderer == null)
+                    return;
+                renderer.sprite = WeaponSpriteLibrary.Get(weapon, fallback);
+                renderer.enabled = weapon != null && renderer.sprite != null;
+                Quaternion aim = Quaternion.Euler(0f, 0f, Vector2.SignedAngle(Vector2.right, heading));
+                renderer.transform.SetPositionAndRotation(shoulder.position + aim * offset, aim * restRotation);
+            }
+        }
+        private int permanentDamage;
+        private int permanentMovement;
+        internal int Money { get; private set; }
 
         public bool CanFight => health > 0 && !DeviceDisconnected;
         internal float PickupRange => pickupRange + upgradeRanks[(int)PlayerUpgrade.PickupRange];
@@ -62,7 +153,7 @@ namespace ProjectHell
         internal int MaxHealth => maxHealth;
         internal Color PlayerColor => playerColor;
         internal string Condition => health <= 0 ? "Eliminated" : DeviceDisconnected ? "Reconnect with Start" :
-            Invulnerable ? "Dashing" : Time.time < dashReadyAt ? "Dash recovering" : "Dash ready";
+            turretMode ? "Turret mode" : Invulnerable ? "Dashing" : Time.time < dashReadyAt ? "Dash recovering" : "Dash ready";
 
         internal void Initialize(MapGenerationController layout, WeaponCombat weaponCombat, LevelConductor encounters,
             Camera view, Gamepad pad, Color color, string selectedWeapon = null)
@@ -73,11 +164,230 @@ namespace ProjectHell
             arenaCamera = view;
             gamepad = pad;
             playerColor = color;
+            maxHealth += GlobalProgression.Rank(0);
+            permanentDamage = GlobalProgression.Rank(1);
+            permanentMovement = GlobalProgression.Rank(2);
             health = maxHealth;
             loadout.Initialize(startingWeapon, weaponCatalog, selectedWeapon);
             StartingWeaponName = EquippedWeapon(1)?.DisplayName;
-            body = SquareVisual.Create(transform, "Body", Vector2.zero, Vector2.one * 0.6f, color, 2);
-            aimMarker = SquareVisual.Create(transform, "Aim", Vector2.zero, new Vector2(0.45f, 0.09f), color, 3).transform;
+            ApplySprite(headVisual, head);
+            ApplySprite(upperBodyVisual, bodySprite);
+            ApplySprite(leftArmVisual, leftArmSprite);
+            ApplySprite(rightArmVisual, rightArmSprite);
+            if (headVisual != null)
+            {
+                headOffset = transform.InverseTransformPoint(headVisual.transform.position);
+                headPose = Quaternion.Inverse(transform.rotation) * headVisual.transform.rotation;
+            }
+            body = upperBodyVisual != null && upperBodyVisual.sprite != null ? upperBodyVisual :
+                SquareVisual.Create(transform, "Body Fallback", Vector2.zero, Vector2.one * 0.6f, color, 2);
+            bodyTint = body.color;
+            leftArm = CreateArm(leftArmVisual, "Left", 0.19f, Color.Lerp(color, Color.white, 0.45f));
+            rightArm = CreateArm(rightArmVisual, "Right", -0.19f, color);
+            leftWeaponArt = new HeldWeaponArt(leftWeaponVisual, transform, ArmPivot(leftArm, leftArmVisual));
+            rightWeaponArt = new HeldWeaponArt(rightWeaponVisual, transform, ArmPivot(rightArm, rightArmVisual));
+            leftGuide = SquareVisual.Create(transform, "Left Aim Guide", Vector2.zero, Vector2.zero,
+                new Color(0.35f, 0.85f, 1f, 0.7f), 4);
+            rightGuide = SquareVisual.Create(transform, "Right Aim Guide", Vector2.zero, Vector2.zero,
+                new Color(1f, 0.78f, 0.35f, 0.7f), 4);
+            bodyOffset = transform.InverseTransformPoint(body.transform.position);
+            bodyPose = Quaternion.Inverse(transform.rotation) * body.transform.rotation;
+            leftShoulderOffset = transform.InverseTransformPoint(ArmPivot(leftArm, leftArmVisual).position);
+            rightShoulderOffset = transform.InverseTransformPoint(ArmPivot(rightArm, rightArmVisual).position);
+            leftArmArtRotation = leftArm == leftArmVisual
+                ? Quaternion.Inverse(transform.rotation) * leftArm.transform.rotation : Quaternion.identity;
+            rightArmArtRotation = rightArm == rightArmVisual
+                ? Quaternion.Inverse(transform.rotation) * rightArm.transform.rotation : Quaternion.identity;
+            lowerBodyMotion = new LowerBodyMotion(transform, leftLeg, rightLeg);
+            leftLeg?.SetPoses(leftLegMoveForward, leftLegMoveBack);
+            rightLeg?.SetPoses(rightLegMoveForward, rightLegMoveBack);
+            if (scarfLength > 0f)
+            {
+                scarf = new ScarfTrail(transform, scarfLength, scarfAttachedWidth, scarfTipWidth, scarfColor, body.sortingOrder - 1);
+                UpdateScarf(Quaternion.identity);
+            }
+        }
+
+        private static void ApplySprite(SpriteRenderer renderer, Sprite sprite)
+        {
+            if (renderer != null && sprite != null)
+                renderer.sprite = sprite;
+        }
+
+        private SpriteRenderer CreateArm(SpriteRenderer artwork, string side, float offset, Color color)
+        {
+            if (artwork != null && artwork.sprite != null)
+                return artwork;
+
+            Transform pivot = artwork != null ? artwork.transform : new GameObject(side + " Arm Fallback").transform;
+            if (artwork == null)
+            {
+                pivot.SetParent(transform, false);
+                pivot.localPosition = new Vector2(0.12f, offset);
+            }
+            return SquareVisual.Create(pivot, "Aim", new Vector2(0.21f, 0f), new Vector2(0.42f, 0.07f), color, 3);
+        }
+
+        private static Transform ArmPivot(SpriteRenderer arm, SpriteRenderer artwork) =>
+            artwork != null ? artwork.transform : arm.transform.parent;
+
+        private float LocalHeading(Vector2 direction)
+        {
+            Vector3 local = transform.InverseTransformDirection(direction);
+            return Mathf.Atan2(local.y, local.x) * Mathf.Rad2Deg;
+        }
+
+        private void UpdateBodyPose(bool dashing, Vector2? cursor)
+        {
+            bool frontBack = !turretMode && firePattern == FirePattern.FrontBack;
+            bool leftShoulderAboveRight = leftShoulderOffset.y >= rightShoulderOffset.y;
+            Vector2 torsoAim = turretMode ? leftAim + rightAim : facing;
+            if (frontBack)
+                torsoAim = Vector2.Perpendicular(rightAim) * (leftShoulderAboveRight ? 1f : -1f);
+
+            bool moving = Velocity.sqrMagnitude > 0.0025f;
+            if (moving)
+            {
+                float forward = Vector2.Dot(Velocity.normalized, frontBack ? torsoAim : facing);
+                backpedaling = frontBack ? forward < 0f :
+                    !dashing && (backpedaling ? forward < -0.35f : forward < -0.65f);
+                lowerTargetHeading = LocalHeading(backpedaling ? -Velocity : Velocity);
+            }
+            else
+            {
+                backpedaling = false;
+            }
+
+            if (torsoAim.sqrMagnitude < 0.01f)
+            {
+                torsoAim = Vector2.Perpendicular(rightAim);
+                // Opposing arms have two valid stances. Keep the one closer to the current torso.
+                if (Mathf.Abs(Mathf.DeltaAngle(lowerHeading + torsoTwist, LocalHeading(torsoAim))) > 90f)
+                    torsoAim = -torsoAim;
+            }
+            float torsoHeading = LocalHeading(torsoAim);
+            if (turretMode)
+            {
+                float turn = Mathf.DeltaAngle(lowerHeading, torsoHeading);
+                // Pivot the hips in place once the aim leaves the comfortable part of the twist arc.
+                float comfortableTwist = torsoTwistLimit * 0.5f;
+                lowerTargetHeading = torsoHeading - Mathf.Clamp(turn, -comfortableTwist, comfortableTwist);
+            }
+
+            float turnStep = bodyTurnSpeed * Time.deltaTime;
+            lowerHeading = Mathf.MoveTowardsAngle(lowerHeading, lowerTargetHeading, turnStep);
+            if (frontBack)
+            {
+                // Keep the shoulders on their firing sides even while the hips turn into the stance.
+                lowerHeading = torsoHeading + Mathf.Clamp(Mathf.DeltaAngle(torsoHeading, lowerHeading),
+                    -torsoTwistLimit, torsoTwistLimit);
+                torsoTwist = Mathf.DeltaAngle(lowerHeading, torsoHeading);
+            }
+            else
+            {
+                float twist = Mathf.Clamp(Mathf.DeltaAngle(lowerHeading, torsoHeading), -torsoTwistLimit, torsoTwistLimit);
+                torsoTwist = Mathf.MoveTowards(torsoTwist, twist, turnStep);
+            }
+            float upperHeading = lowerHeading + torsoTwist;
+
+            lowerBodyMotion.Update(dashing ? Vector2.zero : Velocity, backpedaling, Quaternion.Euler(0f, 0f, lowerHeading));
+            SetBodyLayer(body.transform, bodyOffset, bodyPose, upperHeading);
+            if (headVisual != null)
+                SetBodyLayer(headVisual.transform, headOffset, headPose, upperHeading);
+
+            Quaternion heading = Quaternion.Euler(0f, 0f, upperHeading);
+            Transform leftPivot = ArmPivot(leftArm, leftArmVisual);
+            Transform rightPivot = ArmPivot(rightArm, rightArmVisual);
+            leftPivot.position = transform.TransformPoint(heading * leftShoulderOffset);
+            rightPivot.position = transform.TransformPoint(heading * rightShoulderOffset);
+            UpdateScarf(heading);
+            Vector2? sharedTarget = null;
+            if (!turretMode && firePattern == FirePattern.Forward)
+            {
+                sharedTarget = cursor;
+                if (!UsesKeyboard)
+                {
+                    float halfWidth = Vector2.Distance(leftPivot.position, rightPivot.position) * 0.5f + aimAssistPadding;
+                    sharedTarget = combat.FindAimAssistPoint(transform.position, facing, leftPivot.position,
+                        rightPivot.position, halfWidth, aimAssistDistance);
+                }
+            }
+
+            Vector2? leftTarget = turretMode && mouseAimsLeft ? cursor : sharedTarget;
+            Vector2? rightTarget = turretMode && !mouseAimsLeft ? cursor : sharedTarget;
+            if (frontBack)
+            {
+                leftArmSwing = leftShoulderAboveRight ? 90f : -90f;
+                rightArmSwing = -leftArmSwing;
+                leftShotHeading = leftAim;
+                rightShotHeading = rightAim;
+            }
+            else
+            {
+                leftShotHeading = PoseAndAimArm(leftPivot, leftAim, leftTarget, upperHeading, ref leftArmSwing);
+                rightShotHeading = PoseAndAimArm(rightPivot, rightAim, rightTarget, upperHeading, ref rightArmSwing);
+            }
+            if (turretMode && UsesKeyboard)
+            {
+                if (mouseAimsLeft)
+                    rightShotHeading = rightAim;
+                else
+                    leftShotHeading = leftAim;
+            }
+            if (turretMode && turretAimAssistAngle > 0f)
+            {
+                bool assistLeft = UsesKeyboard ? mouseAimsLeft && cursor.HasValue :
+                    gamepad.leftStick.ReadValue().sqrMagnitude > 0.0001f;
+                bool assistRight = UsesKeyboard ? !mouseAimsLeft && cursor.HasValue :
+                    gamepad.rightStick.ReadValue().sqrMagnitude > 0.0001f;
+                if (assistLeft)
+                    leftShotHeading = combat.AssistTurretAim(leftPivot.position, leftShotHeading, turretAimAssistAngle, aimAssistDistance);
+                if (assistRight)
+                    rightShotHeading = combat.AssistTurretAim(rightPivot.position, rightShotHeading, turretAimAssistAngle, aimAssistDistance);
+            }
+            leftPivot.rotation = ArmArtRotation(leftShotHeading, leftArmArtRotation);
+            rightPivot.rotation = ArmArtRotation(rightShotHeading, rightArmArtRotation);
+            leftWeaponArt.Pose(EquippedWeapon(0), leftPivot, leftShotHeading);
+            rightWeaponArt.Pose(EquippedWeapon(1), rightPivot, rightShotHeading);
+        }
+
+        private Quaternion ArmArtRotation(Vector2 direction, Quaternion restRotation) =>
+            transform.rotation * Quaternion.Euler(0f, 0f, LocalHeading(direction)) * restRotation;
+
+        private void UpdateScarf(Quaternion heading)
+        {
+            Vector2 anchor = transform.TransformPoint(heading * (bodyOffset + (Vector3)scarfAnchor));
+            Vector2 forward = transform.rotation * heading * Vector3.right;
+            scarf?.Update(anchor, forward.normalized, Velocity);
+        }
+
+        private void SetBodyLayer(Transform layer, Vector3 offset, Quaternion pose, float angle)
+        {
+            Quaternion heading = Quaternion.Euler(0f, 0f, angle);
+            layer.SetPositionAndRotation(transform.TransformPoint(heading * offset), transform.rotation * heading * pose);
+        }
+
+        private Vector2 PoseArm(Vector2 aim, float upperHeading, ref float swing)
+        {
+            float desiredSwing = Mathf.Clamp(Mathf.DeltaAngle(upperHeading, LocalHeading(aim)), -armSwingLimit, armSwingLimit);
+            swing = Mathf.MoveTowards(swing, desiredSwing, armTurnSpeed * Time.deltaTime);
+            return transform.rotation * Quaternion.Euler(0f, 0f, upperHeading + swing) * Vector3.right;
+        }
+
+        private Vector2 PoseAndAimArm(Transform pivot, Vector2 aim, Vector2? target, float upperHeading, ref float swing)
+        {
+            Vector2 direction = target.HasValue ? target.Value - (Vector2)pivot.position : Vector2.zero;
+            bool hasTargetDirection = direction.sqrMagnitude > 0.00000001f;
+            if (hasTargetDirection)
+                direction.Normalize();
+            Vector2 posedHeading = PoseArm(hasTargetDirection ? direction : aim, upperHeading, ref swing);
+            return hasTargetDirection ? direction : posedHeading;
+        }
+
+        private Vector2 MouseWorldPosition(Mouse mouse)
+        {
+            Vector2 screen = mouse.position.ReadValue();
+            return arenaCamera.ScreenToWorldPoint(new Vector3(screen.x, screen.y, -arenaCamera.transform.position.z));
         }
 
         internal bool Uses(Gamepad pad) => gamepad == pad;
@@ -86,18 +396,40 @@ namespace ProjectHell
 
         internal IWeapon EquippedWeapon(int hand) => loadout.Equipped(hand)?.Weapon;
 
-        internal IEnumerable<IUpgrade> AcquisitionOptions() => loadout.AcquisitionOptions();
-        internal bool LoadoutFull => loadout.IsFull;
-        internal IReadOnlyList<WeaponLoadout.Entry> OwnedWeapons => loadout.Owned;
-        internal int DamageBonus => upgradeRanks[(int)PlayerUpgrade.WeaponDamage];
+        internal WeaponLoadout.Entry EquippedEntry(int hand) => loadout.Equipped(hand);
+
+        internal void EnterArena(Vector2 position)
+        {
+            UpdateWeapons(false, false, false);
+            transform.position = position;
+            moveVelocity = Velocity = Vector2.zero;
+            dashRemaining = 0f;
+            if (conductor.InHeavenShop)
+                turretMode = false;
+            scarf?.Reset();
+        }
+        internal WeaponLoadout.Entry RollWeapon(System.Random random, GameObject owner, WeaponRarity rarity,
+            ISet<string> excludedNames = null) => loadout.RollWeapon(random, owner, rarity, excludedNames);
+        internal WeaponLoadout.Entry SwapWeapon(WeaponLoadout.Entry entry, int hand) => loadout.Swap(entry, hand);
+        internal void AddMoney(int amount) => Money += amount;
+        internal bool BuyHealing()
+        {
+            if (Money < 4 || health >= maxHealth)
+                return false;
+            Money -= 4;
+            health = Mathf.Min(maxHealth, health + 2);
+            return true;
+        }
+        internal int DamageBonus => permanentDamage + upgradeRanks[(int)PlayerUpgrade.WeaponDamage];
         internal float WeaponCooldownScale => CooldownMultiplier(PlayerUpgrade.FireRate);
-        private float MoveSpeed => moveSpeed * (1f + 0.1f * upgradeRanks[(int)PlayerUpgrade.Movement]);
+        private float MoveSpeed => moveSpeed * (1f + 0.05f * permanentMovement + 0.1f * upgradeRanks[(int)PlayerUpgrade.Movement]);
         private float DashDistance => dashDistance * (1f + 0.1f * upgradeRanks[(int)PlayerUpgrade.DashDistance]);
         private float DashCooldown => dashCooldown * CooldownMultiplier(PlayerUpgrade.DashRecovery);
 
         internal IEnumerable<StatLine> ReadStats()
         {
             yield return new StatLine("Health", $"{health}/{maxHealth}");
+            yield return new StatLine("Run money", $"{Money}");
             yield return new StatLine("Status", Condition);
             yield return new StatLine("Move speed", $"{MoveSpeed:0.##} units/s");
             yield return new StatLine("Acceleration / braking", $"{moveAcceleration:0.##} / {moveBraking:0.##} units/s²");
@@ -121,62 +453,90 @@ namespace ProjectHell
             }
         }
 
-        internal IEnumerable<IUpgrade> EquippedUpgrades()
-        {
-            for (int hand = 0; hand < 2; hand++)
-                if (EquippedWeapon(hand) is IUpgradeableWeapon weapon)
-                    foreach (IUpgrade upgrade in weapon.Upgrades)
-                        if (upgrade.IsAvailable)
-                            yield return upgrade;
-        }
-
-        internal bool LoadoutOpen => CanFight && !conductor.Ended && !conductor.Paused &&
-            (UsesKeyboard ? IsKeyboardLoadoutHeld(Keyboard.current) : bumperMenuOpen);
-
-        private static bool IsKeyboardLoadoutHeld(Keyboard keyboard) =>
-            keyboard != null && (keyboard.ctrlKey.isPressed || keyboard.leftAltKey.isPressed || keyboard.tabKey.isPressed);
-
-        internal void DrawLoadout(Rect area) => loadoutMenu.Draw(name, loadout, UsesKeyboard, bumperHand, area);
-
-        internal void UpdateLoadoutPointer(Rect area)
-        {
-            if (LoadoutOpen && UsesKeyboard)
-                loadoutMenu.UpdateMouse(loadout, area);
-        }
         private void Update()
         {
             Velocity = Vector2.zero;
             if (!CanFight || conductor.Ended || conductor.Paused)
             {
-                bumperHand = -1;
-                bumperMenuOpen = false;
-                loadoutMenu.Close();
+                leftGuide.enabled = rightGuide.enabled = false;
                 UpdateWeapons(false, false, false);
                 return;
             }
-
-            if (gamepad != null)
-                UpdateBumperLoadout();
-
-            bool managingLoadout = LoadoutOpen;
-            if (!managingLoadout)
-                loadoutMenu.Close();
 
             Keyboard keyboard = gamepad == null ? Keyboard.current : null;
             Mouse mouse = gamepad == null ? Mouse.current : null;
             Vector2 movement = gamepad != null ? gamepad.leftStick.ReadValue() : ReadMovement(keyboard);
             Vector2 aim = gamepad != null ? gamepad.rightStick.ReadValue() : Vector2.zero;
-            if (mouse != null)
+            bool inShop = conductor.InHeavenShop;
+            if (inShop && (keyboard?.gKey.wasPressedThisFrame == true || gamepad?.buttonSouth.wasPressedThisFrame == true))
+                conductor.BuyNearby(this);
+            bool toggleTurret = keyboard?.tKey.wasPressedThisFrame == true ||
+                gamepad?.rightStickButton.wasPressedThisFrame == true;
+            if (keyboard?.qKey.wasPressedThisFrame == true || gamepad?.leftShoulder.wasPressedThisFrame == true)
+                conductor.PickUpWeapon(this, 0);
+            else if (keyboard?.eKey.wasPressedThisFrame == true || gamepad?.rightShoulder.wasPressedThisFrame == true)
+                conductor.PickUpWeapon(this, 1);
+            if (toggleTurret && !Invulnerable && !inShop)
             {
-                Vector2 screen = mouse.position.ReadValue();
-                Vector2 cursor = arenaCamera.ScreenToWorldPoint(new Vector3(screen.x, screen.y, -arenaCamera.transform.position.z));
-                aim = cursor - (Vector2)transform.position;
+                turretMode = !turretMode;
+                moveVelocity = Vector2.zero;
+                if (turretMode)
+                {
+                    lowerTargetHeading = lowerHeading;
+                    mouseAimsLeft = false;
+                    leftAim = leftShotHeading;
+                    rightAim = rightShotHeading;
+                }
             }
-            if (!managingLoadout && aim.sqrMagnitude > 0.0001f)
-                facing = aim.normalized;
+            if (mouse != null)
+                aim = MouseWorldPosition(mouse) - (Vector2)transform.position;
+            if (turretMode)
+            {
+                if (UsesKeyboard)
+                {
+                    if (mouse?.middleButton.wasPressedThisFrame == true)
+                    {
+                        if (mouseAimsLeft)
+                            leftAim = leftShotHeading;
+                        else
+                            rightAim = rightShotHeading;
+                        mouseAimsLeft = !mouseAimsLeft;
+                    }
+                    Transform pivot = mouseAimsLeft ? ArmPivot(leftArm, leftArmVisual) : ArmPivot(rightArm, rightArmVisual);
+                    Vector2 handAim = aim + (Vector2)(transform.position - pivot.position);
+                    if (mouse != null && handAim.sqrMagnitude > 0.0001f)
+                    {
+                        if (mouseAimsLeft)
+                            leftAim = handAim.normalized;
+                        else
+                            rightAim = handAim.normalized;
+                    }
+                }
+                else
+                {
+                    if (movement.sqrMagnitude > 0.0001f)
+                        leftAim = movement.normalized;
+                    if (aim.sqrMagnitude > 0.0001f)
+                        rightAim = aim.normalized;
+                }
+            }
+            else
+            {
+                if (keyboard?.fKey.wasPressedThisFrame == true || gamepad?.buttonEast.wasPressedThisFrame == true)
+                    firePattern = (FirePattern)(((int)firePattern + 1) % 3);
+                if (aim.sqrMagnitude > 0.0001f)
+                    facing = aim.normalized;
+                leftAim = firePattern == FirePattern.FrontBack ? -facing : facing;
+                rightAim = facing;
+                if (firePattern == FirePattern.Split)
+                {
+                    leftAim = Quaternion.Euler(0f, 0f, 18f) * facing;
+                    rightAim = Quaternion.Euler(0f, 0f, -18f) * facing;
+                }
+            }
 
             if ((keyboard?.spaceKey.wasPressedThisFrame == true || gamepad?.buttonSouth.wasPressedThisFrame == true)
-                && !managingLoadout && !Invulnerable && Time.time >= dashReadyAt)
+                && !turretMode && !inShop && !Invulnerable && Time.time >= dashReadyAt)
             {
                 dashDirection = movement.sqrMagnitude > 0.0001f ? movement.normalized : facing;
                 dashSteeringAngle = 0f;
@@ -184,7 +544,8 @@ namespace ProjectHell
                 distanceToGhost = 0f;
             }
 
-            Vector2 previousPosition = transform.position;
+            previousPosition = transform.position;
+            dashedThisFrame = Invulnerable;
             float speed = MoveSpeed;
             if (Invulnerable)
             {
@@ -200,13 +561,18 @@ namespace ProjectHell
                 Vector2 start = transform.position;
                 Vector2 end = map.MoveDash(start, travel, CollisionRadius, out bool hitWall);
                 transform.position = end;
-                AddDashGhosts(start, end);
                 dashRemaining = hitWall ? 0f : dashRemaining - step;
                 if (!Invulnerable)
                 {
                     moveVelocity = hitWall ? Vector2.zero : heading * (speed * dashExitMomentum);
                     dashReadyAt = Time.time + DashCooldown;
                 }
+            }
+            else if (turretMode)
+            {
+                map.ApplyHazards(this, Vector2.zero);
+                if (!CanFight)
+                    return;
             }
             else
             {
@@ -228,71 +594,41 @@ namespace ProjectHell
             }
             if (Time.deltaTime > 0f)
                 Velocity = ((Vector2)transform.position - previousPosition) / Time.deltaTime;
-
-            aimMarker.localPosition = facing * 0.49f;
-            aimMarker.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(facing.y, facing.x) * Mathf.Rad2Deg);
-            body.color = Invulnerable ? Color.white : Time.time < damageReadyAt ? Color.Lerp(playerColor, Color.red, 0.5f) : playerColor;
-
-            if (managingLoadout)
-            {
-                if (gamepad != null)
-                    loadoutMenu.UpdateStick(loadout, aim);
-                if (keyboard?.upArrowKey.wasPressedThisFrame == true || gamepad?.dpad.up.wasPressedThisFrame == true)
-                    loadoutMenu.Navigate(loadout, -1);
-                if (keyboard?.downArrowKey.wasPressedThisFrame == true || gamepad?.dpad.down.wasPressedThisFrame == true)
-                    loadoutMenu.Navigate(loadout, 1);
-                if (keyboard?.qKey.wasPressedThisFrame == true || gamepad?.buttonWest.wasPressedThisFrame == true ||
-                    gamepad?.dpad.left.wasPressedThisFrame == true)
-                    loadoutMenu.Assign(loadout, 0);
-                if (keyboard?.eKey.wasPressedThisFrame == true || gamepad?.buttonNorth.wasPressedThisFrame == true ||
-                    gamepad?.dpad.right.wasPressedThisFrame == true)
-                    loadoutMenu.Assign(loadout, 1);
-                if (keyboard?.xKey.wasPressedThisFrame == true || gamepad?.buttonEast.wasPressedThisFrame == true)
-                    loadoutMenu.Assign(loadout, WeaponLoadout.Stowed);
-                UpdateWeapons(false, false);
-                return;
-            }
-
-            if (keyboard?.qKey.wasPressedThisFrame == true || gamepad?.dpad.left.wasPressedThisFrame == true ||
-                gamepad?.buttonWest.wasPressedThisFrame == true)
-                loadout.Cycle(0);
-            if (keyboard?.eKey.wasPressedThisFrame == true || gamepad?.dpad.right.wasPressedThisFrame == true ||
-                gamepad?.buttonNorth.wasPressedThisFrame == true)
-                loadout.Cycle(1);
-            UpdateWeapons(WantsToFire(mouse?.rightButton ?? gamepad?.leftTrigger),
-                WantsToFire(mouse?.leftButton ?? gamepad?.rightTrigger));
         }
 
-        private void UpdateBumperLoadout()
+        private void LateUpdate()
         {
-            if (bumperHand < 0)
-            {
-                if (gamepad.leftShoulder.wasPressedThisFrame)
-                    bumperHand = 0;
-                else if (gamepad.rightShoulder.wasPressedThisFrame)
-                    bumperHand = 1;
-                else
-                    return;
+            if (!CanFight || conductor.Ended || conductor.Paused)
+                return;
 
-                bumperPressedAt = Time.unscaledTime;
-            }
+            Mouse mouse = UsesKeyboard ? Mouse.current : null;
+            // The camera has finished following and zooming for this frame.
+            Vector2? cursor = mouse != null ? MouseWorldPosition(mouse) : (Vector2?)null;
+            UpdateBodyPose(dashedThisFrame, cursor);
+            UpdateAimGuide(leftGuide, ArmPivot(leftArm, leftArmVisual), leftShotHeading);
+            UpdateAimGuide(rightGuide, ArmPivot(rightArm, rightArmVisual), rightShotHeading);
+            if (dashedThisFrame)
+                AddDashGhosts(previousPosition, transform.position);
+            body.color = Invulnerable ? Color.white : Time.time < damageReadyAt ? Color.Lerp(bodyTint, Color.red, 0.5f) : bodyTint;
 
-            ButtonControl bumper = bumperHand == 0 ? gamepad.leftShoulder : gamepad.rightShoulder;
-            float heldTime = Time.unscaledTime - bumperPressedAt;
-            if (bumper.wasReleasedThisFrame || !bumper.isPressed)
-            {
-                if (bumperMenuOpen)
-                    loadoutMenu.EquipPending(loadout, bumperHand);
-                else if (heldTime < bumperHoldDelay)
-                    loadout.Cycle(bumperHand);
+            UpdateWeapons(WantsToFire(mouse?.rightButton ?? gamepad?.leftTrigger),
+                WantsToFire(mouse?.leftButton ?? gamepad?.rightTrigger), !conductor.InHeavenShop);
+        }
 
-                bumperHand = -1;
-                bumperMenuOpen = false;
-            }
-            else if (!bumperMenuOpen && heldTime >= bumperHoldDelay)
+        private void UpdateAimGuide(SpriteRenderer guide, Transform pivot, Vector2 heading)
+        {
+            guide.enabled = true;
+            Vector2 origin = pivot.position;
+            WeaponCombat.SetLine(guide, origin, combat.AimRayEnd(origin, heading), 0.025f);
+        }
+
+        internal string AimStatus
+        {
+            get
             {
-                bumperMenuOpen = true;
-                loadoutMenu.BeginHandSelection(loadout, bumperHand);
+                if (turretMode)
+                    return UsesKeyboard ? (mouseAimsLeft ? "Turret · Mouse aims left" : "Turret · Mouse aims right") : "Turret · Dual stick";
+                return firePattern == FirePattern.FrontBack ? "Front / Back" : firePattern.ToString();
             }
         }
 
@@ -305,7 +641,15 @@ namespace ProjectHell
             if (health == 0)
             {
                 body.enabled = false;
-                aimMarker.gameObject.SetActive(false);
+                if (headVisual != null)
+                    headVisual.enabled = false;
+                lowerBodyMotion.Hide();
+                scarf?.Hide();
+                leftArm.enabled = rightArm.enabled = false;
+                if (leftWeaponVisual != null)
+                    leftWeaponVisual.enabled = false;
+                if (rightWeaponVisual != null)
+                    rightWeaponVisual.enabled = false;
             }
         }
 
@@ -335,7 +679,11 @@ namespace ProjectHell
                     return 0;
                 if (keyboard?.digit2Key.wasPressedThisFrame == true)
                     return 1;
-                return keyboard?.digit3Key.wasPressedThisFrame == true ? 2 : -1;
+                if (keyboard?.digit3Key.wasPressedThisFrame == true)
+                    return 2;
+                if (keyboard?.digit4Key.wasPressedThisFrame == true)
+                    return 3;
+                return keyboard?.digit5Key.wasPressedThisFrame == true ? 4 : -1;
             }
 
             if (DeviceDisconnected)
@@ -358,7 +706,10 @@ namespace ProjectHell
             while (distanceToGhost < distance)
             {
                 Vector2 sample = start + travel * (distanceToGhost / distance);
-                DashGhost.Spawn(body, sample, playerColor, Mathf.Max(0.01f, dashGhostLifetime));
+                DashGhost.Spawn(body, sample, dashGhostStartColor, dashGhostEndColor, Mathf.Max(0.01f, dashGhostLifetime));
+                if (headVisual != null && headVisual.sprite != null)
+                    DashGhost.Spawn(headVisual, sample, dashGhostStartColor, dashGhostEndColor, Mathf.Max(0.01f, dashGhostLifetime));
+                lowerBodyMotion.SpawnGhosts(sample, dashGhostStartColor, dashGhostEndColor, Mathf.Max(0.01f, dashGhostLifetime));
                 distanceToGhost += spacing;
             }
             distanceToGhost -= distance;
@@ -378,25 +729,27 @@ namespace ProjectHell
 
         private void UpdateWeapons(bool leftFiring, bool rightFiring, bool active = true)
         {
-            WeaponLoadout.Entry left = loadout.Equipped(0);
-            WeaponLoadout.Entry right = loadout.Equipped(1);
-            var context = new WeaponContext(transform.position, facing, combat, DamageBonus);
-            foreach (WeaponLoadout.Entry entry in loadout.Owned)
+            for (int hand = 0; hand < 2; hand++)
             {
-                bool equipped = entry == left || entry == right;
-                bool firing = active && (entry == left && leftFiring || entry == right && rightFiring);
-                if (entry.Weapon is ISustainedWeapon sustained)
+                bool isLeft = hand == 0;
+                WeaponLoadout.Entry entry = loadout.Equipped(hand);
+                if (entry == null)
+                    continue;
+                Vector2 origin = isLeft ? ArmPivot(leftArm, leftArmVisual).position : ArmPivot(rightArm, rightArmVisual).position;
+                var context = new WeaponContext(origin, isLeft ? leftShotHeading : rightShotHeading, combat, DamageBonus, transform.position);
+                var sustained = entry.Weapon as ISustainedWeapon;
+                bool requested = active && ((isLeft ? leftFiring : rightFiring) || sustained?.Passive == true);
+                bool firing = entry.FireState.CanSustain(requested, Time.time);
+                if (sustained != null)
                 {
-                    firing |= active && equipped && sustained.Passive;
                     if (firing)
                         sustained.UpdateVisual(context);
                     else
                         sustained.StopVisual();
                 }
 
-                if (!firing || Time.time < entry.ReadyAt)
+                if (!firing || !entry.FireState.TryFire(Time.time, entry.Weapon.Cooldown * WeaponCooldownScale))
                     continue;
-                entry.ReadyAt = Time.time + entry.Weapon.Cooldown * WeaponCooldownScale;
                 entry.Weapon.Fire(context);
             }
         }

@@ -16,6 +16,59 @@ namespace ProjectHell
         private GUIStyle heading;
         private GUIStyle caption;
 
+        internal void DrawWeaponComparison(PlayerController player, WeaponLoadout.Entry ground, Vector3 screen,
+            bool secondPlayerOnSameDrop, string purchasePrompt = null)
+        {
+            float width = Mathf.Min(670f, Screen.width - 20f);
+            float columnWidth = (width - 12f) / 3f;
+            string left = WeaponDetails(player.EquippedEntry(0), player);
+            string middle = WeaponDetails(ground, player);
+            string right = WeaponDetails(player.EquippedEntry(1), player);
+            float rowWidth = columnWidth - 16f;
+            var details = new GUIStyle(caption) { wordWrap = true };
+            float height = 44f + Mathf.Max(details.CalcHeight(new GUIContent(left), rowWidth),
+                details.CalcHeight(new GUIContent(middle), rowWidth), details.CalcHeight(new GUIContent(right), rowWidth));
+            float x = Mathf.Clamp(screen.x - width * 0.5f, 10f, Screen.width - width - 10f);
+            float y = Mathf.Clamp(Screen.height - screen.y - height - 16f, 8f, Mathf.Max(8f, Screen.height - height - 8f));
+            if (secondPlayerOnSameDrop)
+                y = Mathf.Min(y + height + 8f, Screen.height - height - 8f);
+            string playerLabel = purchasePrompt ?? player.name + " · Ground";
+            string leftLabel = purchasePrompt != null ? "Left hand" : player.UsesKeyboard ? "Left hand · Q" : "Left hand · LB";
+            string rightLabel = purchasePrompt != null ? "Right hand" : player.UsesKeyboard ? "Right hand · E" : "Right hand · RB";
+            DrawComparisonCard(new Rect(x, y, columnWidth, height), leftLabel,
+                left, details, player.PlayerColor);
+            DrawComparisonCard(new Rect(x + columnWidth + 6f, y, columnWidth, height), playerLabel, middle, details,
+                ground.RarityColor);
+            DrawComparisonCard(new Rect(x + (columnWidth + 6f) * 2f, y, columnWidth, height),
+                rightLabel, right, details, player.PlayerColor);
+        }
+
+        private void DrawComparisonCard(Rect rect, string title, string stats, GUIStyle details, Color accent)
+        {
+            Fill(rect, Panel);
+            Fill(new Rect(rect.x, rect.y, rect.width, 2f), accent);
+            GUI.Label(new Rect(rect.x + 8f, rect.y + 4f, rect.width - 16f, 24f), title, heading);
+            GUI.Label(new Rect(rect.x + 8f, rect.y + 28f, rect.width - 16f, rect.height - 32f), stats, details);
+        }
+
+        private static string WeaponDetails(WeaponLoadout.Entry entry, PlayerController player)
+        {
+            if (entry == null)
+                return "Empty";
+            IWeapon weapon = entry.Weapon;
+            var text = new System.Text.StringBuilder().AppendLine(weapon.DisplayName)
+                .AppendLine($"{entry.RarityName} · Level {entry.Level}")
+                .AppendLine($"Fire interval: {weapon.Cooldown * player.WeaponCooldownScale:0.##} s");
+            if (weapon is IRangedWeapon ranged)
+                text.AppendLine($"{(weapon is SeekingWeapon ? "Camera range" : "Range")}: {ranged.Range:0.##}");
+            foreach (StatLine stat in entry.Profile.ReadStats())
+                text.AppendLine($"{stat.Label}: {stat.Value}");
+            if (weapon is IWeaponStats stats)
+                foreach (StatLine stat in stats.ReadStats(player.DamageBonus))
+                    text.AppendLine($"{stat.Label}: {stat.Value}");
+            return text.ToString().TrimEnd();
+        }
+
         public void Draw(IReadOnlyList<PlayerController> players, TeamProgression progression)
         {
             if (players.Count == 0)
@@ -31,7 +84,7 @@ namespace ProjectHell
                 const float healthWidth = 248f;
                 DrawHand(new Rect(Margin, bottom - 54f, handWidth, 54f), player, 0);
                 DrawHand(new Rect(Screen.width - Margin - handWidth, bottom - 54f, handWidth, 54f), player, 1);
-                DrawHealth(new Rect((Screen.width - healthWidth) * 0.5f, bottom - 96f, healthWidth, 96f), player, progression);
+                DrawHealth(new Rect((Screen.width - healthWidth) * 0.5f, bottom - 114f, healthWidth, 114f), player, progression);
                 return;
             }
 
@@ -42,7 +95,7 @@ namespace ProjectHell
                 float x = Margin + i * (half + Margin);
                 if (players.Count > 1 && i == players.Count - 1)
                     x += half - width;
-                DrawHealth(new Rect(x, bottom - 156f, width, 96f), players[i], progression);
+                DrawHealth(new Rect(x, bottom - 174f, width, 114f), players[i], progression);
                 float handWidth = (width - 6f) * 0.5f;
                 DrawHand(new Rect(x, bottom - 54f, handWidth, 54f), players[i], 0);
                 DrawHand(new Rect(x + handWidth + 6f, bottom - 54f, handWidth, 54f), players[i], 1);
@@ -62,9 +115,10 @@ namespace ProjectHell
             if (track.width > 0f)
                 Fill(track, fraction <= 0.25f ? LowHealth : player.PlayerColor);
             GUI.Label(new Rect(rect.x + 10f, rect.y + 43f, rect.width - 20f, 17f), player.Condition, caption);
-            GUI.Label(new Rect(rect.x + 10f, rect.y + 61f, rect.width - 20f, 18f),
-                $"Lv. {progression.Level}   |   XP {progression.Experience}/{progression.NextLevelAt}", caption);
-            var experienceTrack = new Rect(rect.x + 10f, rect.y + 83f, rect.width - 20f, 6f);
+            GUI.Label(new Rect(rect.x + 10f, rect.y + 60f, rect.width - 20f, 17f), player.AimStatus, caption);
+            GUI.Label(new Rect(rect.x + 10f, rect.y + 78f, rect.width - 20f, 18f),
+                $"Lv. {progression.Level}  |  XP {progression.Experience}/{progression.NextLevelAt}  |  $ {player.Money}", caption);
+            var experienceTrack = new Rect(rect.x + 10f, rect.y + 101f, rect.width - 20f, 6f);
             Fill(experienceTrack, Track);
             experienceTrack.width *= Mathf.Clamp01((float)progression.Experience / progression.NextLevelAt);
             if (experienceTrack.width > 0f)
@@ -112,12 +166,13 @@ namespace ProjectHell
         private void DrawHand(Rect rect, PlayerController player, int hand)
         {
             Fill(rect, Panel);
-            Fill(new Rect(rect.x, rect.y, rect.width, 2f), player.PlayerColor);
-            IWeapon weapon = player.EquippedWeapon(hand);
+            WeaponLoadout.Entry entry = player.EquippedEntry(hand);
+            Fill(new Rect(rect.x, rect.y, rect.width, 2f), entry?.RarityColor ?? player.PlayerColor);
+            IWeapon weapon = entry?.Weapon;
             string control = weapon is ISustainedWeapon { Passive: true } ? "Passive" :
                 player.UsesKeyboard ? (hand == 0 ? "RMB" : "LMB") : (hand == 0 ? "LT" : "RT");
             GUI.Label(new Rect(rect.x + 8f, rect.y + 6f, rect.width - 16f, 16f),
-                hand == 0 ? $"Left hand  ·  {control}" : $"Right hand  ·  {control}", caption);
+                $"{(hand == 0 ? "Left" : "Right")} · {control}{(entry == null ? "" : $" · {entry.FireState.Status}")}", caption);
             GUI.Label(new Rect(rect.x + 8f, rect.y + 24f, rect.width - 16f, 22f),
                 weapon?.DisplayName ?? "Empty", heading);
         }

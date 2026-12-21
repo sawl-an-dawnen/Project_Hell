@@ -44,6 +44,14 @@ namespace ProjectHell
         public string Status { get; private set; } = "";
         public ObjectiveMarker? Target { get; private set; }
 
+        internal void ResetForArena(float elapsed)
+        {
+            now = elapsed;
+            Finish(false);
+            Status = "";
+            nextObjective = elapsed + 14f;
+        }
+
         public void Update(float elapsed, int living, float deltaTime)
         {
             now = elapsed;

@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace ProjectHell
 {
-    public sealed class ProjectileWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, IWeaponStats
+    public sealed class ProjectileWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, IWeaponStats, IWeaponVisual, IWeaponFireProfile
     {
         [SerializeField] private string displayName = "Ember Bolt";
         [SerializeField, Min(0f)] private float cooldown = 0.42f;
@@ -19,6 +19,10 @@ namespace ProjectHell
         private float slowMultiplier = 1f;
         private IUpgrade[] upgrades;
 
+        [SerializeField] private Sprite heldSprite;
+        [SerializeField] private WeaponFireProfile fireProfile = new WeaponFireProfile();
+        public Sprite HeldSprite => heldSprite;
+        public WeaponFireProfile FireProfile => fireProfile;
         public string DisplayName => displayName;
         public float Cooldown => cooldown;
         public int Power => power;

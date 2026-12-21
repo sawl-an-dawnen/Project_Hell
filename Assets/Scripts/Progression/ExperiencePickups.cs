@@ -9,7 +9,8 @@ namespace ProjectHell
         private const float EdgeSpeed = 7f;
         private const float CloseSpeed = 16f;
 
-        private readonly List<(SpriteRenderer Visual, int Amount)> drops = new List<(SpriteRenderer, int)>();
+        internal enum Kind { Experience, Money, Gold }
+        private readonly List<(SpriteRenderer Visual, int Amount, Kind Type)> drops = new List<(SpriteRenderer, int, Kind)>();
         private readonly Transform parent;
         private readonly MapGenerationController map;
 
@@ -19,13 +20,24 @@ namespace ProjectHell
             this.map = map;
         }
 
-        public void Drop(Vector2 position, int amount)
+        public void Drop(Vector2 position, int amount, Kind type = Kind.Experience)
         {
-            SpriteRenderer visual = SquareVisual.Create(parent, "XP Pickup", Vector2.zero, Vector2.one * 0.23f,
-                new Color(0.46f, 1f, 0.49f), 1);
+            Color color = type == Kind.Gold ? new Color(1f, 0.75f, 0.2f) :
+                type == Kind.Money ? new Color(0.35f, 0.8f, 1f) : new Color(0.46f, 1f, 0.49f);
+            SpriteRenderer visual = SquareVisual.Create(parent, type + " Pickup", Vector2.zero, Vector2.one * 0.23f, color, 1);
             visual.transform.position = position;
             visual.transform.rotation = Quaternion.Euler(0f, 0f, 45f);
-            drops.Add((visual, amount));
+            drops.Add((visual, amount, type));
+        }
+
+        internal void Clear()
+        {
+            foreach (var drop in drops)
+            {
+                drop.Visual.enabled = false;
+                Object.Destroy(drop.Visual.gameObject);
+            }
+            drops.Clear();
         }
 
         public void Update(IReadOnlyList<PlayerController> players, TeamProgression progression, float deltaTime)
@@ -70,7 +82,12 @@ namespace ProjectHell
                 drops.RemoveAt(index);
                 drop.Visual.enabled = false;
                 Object.Destroy(drop.Visual.gameObject);
-                progression.AwardExperience(drop.Amount);
+                switch (drop.Type)
+                {
+                    case Kind.Experience: progression.AwardExperience(drop.Amount); break;
+                    case Kind.Money: target.AddMoney(drop.Amount); break;
+                    case Kind.Gold: GlobalProgression.Award(drop.Amount); break;
+                }
             }
         }
     }

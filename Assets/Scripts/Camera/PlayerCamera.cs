@@ -4,6 +4,7 @@ using UnityEngine.Serialization;
 
 namespace ProjectHell
 {
+    [DefaultExecutionOrder(-10)]
     [RequireComponent(typeof(Camera))]
     public sealed class PlayerCamera : MonoBehaviour
     {

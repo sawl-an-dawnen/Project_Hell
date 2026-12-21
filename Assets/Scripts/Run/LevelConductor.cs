@@ -14,25 +14,46 @@ namespace ProjectHell
         [SerializeField, Min(1)] private int wavesPerThreatTier = 1;
         [SerializeField, Min(1)] private int enemiesPerBatch = 3;
         [SerializeField, Min(0.25f)] private float spawnInterval = 2f;
-        [SerializeField, Min(0f)] private float intermission = 2f;
-        [SerializeField, Tooltip("Team level milestones in ascending order. Only one weapon cache is active at a time.")]
-        private int[] weaponObjectiveLevels = { 10, 30, 50, 70 };
+        [SerializeField, Min(0f)] private float intermission = 60f;
+        [SerializeField, Min(1)] private int roundsPerArena = 10;
+        [SerializeField] private WeaponRarityWeights weaponRarityWeights = new WeaponRarityWeights();
+        [SerializeField, Min(0)] private int weaponLotteryCost = 12;
+        [SerializeField, Min(0)] private int lotteryPriceIncrease = 4;
+        [SerializeField, Min(0)] private int featuredWeaponBaseCost = 18;
+        [SerializeField, Min(0)] private int featuredWeaponPriceStep = 6;
+        [SerializeField] private WeaponRarity featuredMinimumRarity = WeaponRarity.Rare;
+        [SerializeField, Min(0)] private int featuredRarityBonus = 1;
+        [SerializeField, Min(0)] private int featuredLevelBonus = 1;
         [SerializeField] private EnemyController bossPrefab;
-        [SerializeField, Min(1)] private int bossWaveInterval = 25;
+        [SerializeField, Min(1)] private int bossWaveInterval = 20;
 
         private readonly List<EnemyController> enemies = new List<EnemyController>();
         private readonly List<EnemyController> wavePrefabs = new List<EnemyController>();
         private readonly TeamProgression progression = new TeamProgression();
+        private readonly List<DroppedWeapon> droppedWeapons = new List<DroppedWeapon>();
+        private sealed class DroppedWeapon
+        {
+            public WeaponLoadout.Entry Entry;
+            public SpriteRenderer Marker;
+            public int ExpiresAfterWave;
+        }
         private ExperiencePickups pickups;
         private WeaponCombat combat;
-        private WeaponCacheObjective weaponCache;
         private BonusObjectives bonus;
-        private bool weaponRewardPending;
-        private int nextWeaponCache;
-        private bool weaponCacheSecured;
+        private bool hellRewards;
+        private int sectionStartRound;
+        private SpriteRenderer heavenPortal;
+        private SpriteRenderer hellPortal;
+        private readonly HashSet<PlayerController> portalOccupantsAtSpawn = new HashSet<PlayerController>();
+        private HeavenShop shop;
+        private static readonly Vector2 HeavenPosition = new Vector2(-2f, 1.5f);
+        private static readonly Vector2 HellPosition = new Vector2(2f, 1.5f);
+        private static readonly Color HeavenColor = new Color(0.55f, 0.82f, 1f);
+        private static readonly Color HellColor = new Color(1f, 0.3f, 0.23f);
         private MapGenerationController map;
         private IReadOnlyList<PlayerController> players;
         private System.Random random;
+        private System.Random lootRandom;
         private float elapsed;
         private float nextWave = 2f;
         private float nextBatch;
@@ -51,25 +72,40 @@ namespace ProjectHell
         public int ThreatThreshold => startingThreatTier + Mathf.Max(0, wave - 1) / Mathf.Max(1, wavesPerThreatTier);
         public bool Ended => ended;
         internal bool Paused { get; set; }
-        internal bool RunIsComplete => wave >= maxWaves && threatBudget?.IsCleared(enemies.Count) == true;
         internal TeamProgression Progression => progression;
         internal int WavesCleared { get; private set; }
+        internal bool BetweenWaves => !ended && threatBudget == null && wave > 0;
+        private bool SectionCleared => BetweenWaves && wave < maxWaves && wave > sectionStartRound &&
+            (wave - sectionStartRound >= Mathf.Max(1, roundsPerArena) || IsBossWave(wave));
+        internal bool CanSkipLootBreak => BetweenWaves && !Paused && !SectionCleared && !InHeavenShop;
+        internal bool PortalsReady => heavenPortal != null;
+        internal bool InHeavenShop => shop != null;
+        internal ObjectiveMarker HeavenTarget => new ObjectiveMarker(HeavenPosition, "Heaven", HeavenColor);
+        internal ObjectiveMarker HellTarget => new ObjectiveMarker(HellPosition, "Hell", HellColor);
+        internal bool FinalLootBreak => BetweenWaves && wave >= maxWaves;
         internal int EnemiesDefeated { get; private set; }
         internal int MaxWaves => maxWaves;
+        internal int LotteryPrice(int rolls) => PriceWithIncrease(weaponLotteryCost, lotteryPriceIncrease, rolls);
+        internal int FeaturedPrice(int stand) => PriceWithIncrease(featuredWeaponBaseCost, featuredWeaponPriceStep, stand);
+
+        private static int PriceWithIncrease(int start, int increase, int count) =>
+            (int)System.Math.Min(int.MaxValue, (long)Mathf.Max(0, start) + (long)Mathf.Max(0, increase) * count);
         internal float Elapsed => elapsed;
         public string Status => WaveStatus;
-        private string WaveStatus => threatBudget == null
-            ? $"Wave {wave + 1}/{maxWaves} in {Mathf.CeilToInt(Mathf.Max(0f, nextWave - elapsed))}s"
-            : $"Wave {wave}/{maxWaves}   |   Threat {threatBudget.Remaining}/{threatBudget.Total}   |   Enemies {enemies.Count}";
+        private string WaveStatus => InHeavenShop ? "Heaven · Merchant shop"
+            : PortalsReady ? $"Round {wave} cleared · Heaven and Hell portals open"
+            : BetweenWaves
+            ? $"{(FinalLootBreak ? "Final loot break" : $"Round {wave} cleared · Loot break")} · {Mathf.CeilToInt(Mathf.Max(0f, nextWave - elapsed))}s"
+            : threatBudget == null
+            ? $"Round {wave + 1}/{maxWaves} in {Mathf.CeilToInt(Mathf.Max(0f, nextWave - elapsed))}s"
+            : $"Round {wave}/{maxWaves}   |   Threat {threatBudget.Remaining}/{threatBudget.Total}   |   Enemies {enemies.Count}" +
+                (hellRewards ? "   |   Hell rewards ×2" : "");
         public string Result { get; private set; } = "";
         internal string BossStatus => activeBoss != null ? $"{bossPrefab.name}   |   HP {activeBoss.Health}/{activeBoss.MaxHealth}" :
             bossWave && threatBudget?.Reserved > 0 ? "Boss incoming" :
-            threatBudget == null && wave < maxWaves && IsBossWave(wave + 1) ? "Boss in the next wave" : "";
+            threatBudget == null && wave < maxWaves && IsBossWave(wave + 1) ? "Boss in the next round" : "";
         internal string Objective => bonus.Status;
         internal ObjectiveMarker? BonusTarget => bonus.Target;
-        internal ObjectiveMarker? WeaponTarget => weaponCache?.Target;
-        internal string WeaponObjective => weaponCache?.Status ?? (weaponRewardPending ? "Weapon cache secured" : "");
-        internal bool CanOfferWeaponUpgrades(int level) => weaponCacheSecured && level > weaponObjectiveLevels[0];
 
         internal void Initialize(MapGenerationController layout, IReadOnlyList<PlayerController> roster,
             ExperiencePickups experiencePickups, WeaponCombat weapons)
@@ -80,13 +116,208 @@ namespace ProjectHell
             combat = weapons;
             bonus = new BonusObjectives(transform, map, players, enemies, progression);
             random = new System.Random(unchecked(map.Seed + 431));
+            lootRandom = new System.Random(unchecked(map.Seed + 577));
         }
 
-        internal bool TakeWeaponReward()
+        internal bool UpdatePortals()
         {
-            bool pending = weaponRewardPending;
-            weaponRewardPending = false;
-            return pending;
+            if (SectionCleared && !PortalsReady && !InHeavenShop)
+            {
+                heavenPortal = CreatePortal(HeavenTarget);
+                hellPortal = CreatePortal(HellTarget);
+                foreach (PlayerController player in players)
+                    if (InsidePortal(player.transform.position, HeavenPosition) || InsidePortal(player.transform.position, HellPosition))
+                        portalOccupantsAtSpawn.Add(player);
+                return false;
+            }
+
+            foreach (PlayerController player in players)
+            {
+                if (!player.CanFight)
+                    continue;
+                if (InHeavenShop && shop.ReachedExit(player))
+                {
+                    EnterNextArena(false);
+                    return true;
+                }
+                if (!PortalsReady)
+                    continue;
+                Vector2 position = player.transform.position;
+                bool atHeaven = InsidePortal(position, HeavenPosition);
+                bool atHell = InsidePortal(position, HellPosition);
+                if (!atHeaven && !atHell)
+                {
+                    portalOccupantsAtSpawn.Remove(player);
+                    continue;
+                }
+                if (portalOccupantsAtSpawn.Contains(player))
+                    continue;
+                if (atHeaven)
+                {
+                    EnterHeavenShop();
+                    return true;
+                }
+                EnterNextArena(true);
+                return true;
+            }
+            return false;
+        }
+
+        private static bool InsidePortal(Vector2 position, Vector2 center) => (position - center).sqrMagnitude <= 0.64f;
+
+        private SpriteRenderer CreatePortal(ObjectiveMarker marker)
+        {
+            SpriteRenderer portal = SquareVisual.Create(transform, marker.Label + " Portal", Vector2.zero,
+                new Vector2(1.25f, 1.25f), marker.Color, 0);
+            portal.transform.SetPositionAndRotation(marker.Position, Quaternion.Euler(0f, 0f, 45f));
+            SquareVisual.Create(portal.transform, "Portal Center", Vector2.zero, new Vector2(0.57f, 0.57f),
+                new Color(0.12f, 0.09f, 0.16f), 1);
+            return portal;
+        }
+
+        private void EnterHeavenShop()
+        {
+            ClearCurrentArea();
+            shop = new HeavenShop(transform, this);
+            map.GenerateHeavenShop();
+            MovePlayers();
+        }
+
+        private void EnterNextArena(bool hell)
+        {
+            ClearCurrentArea();
+            hellRewards = hell;
+            sectionStartRound = wave;
+            map.Generate(unchecked(map.Seed + 104729));
+            random = new System.Random(unchecked(map.Seed + 431));
+            lootRandom = new System.Random(unchecked(map.Seed + 577));
+            MovePlayers();
+            nextWave = elapsed + 2f;
+        }
+
+        private void ClearCurrentArea()
+        {
+            if (PortalsReady)
+            {
+                heavenPortal.gameObject.SetActive(false);
+                hellPortal.gameObject.SetActive(false);
+                Destroy(heavenPortal.gameObject);
+                Destroy(hellPortal.gameObject);
+                heavenPortal = null;
+                hellPortal = null;
+                portalOccupantsAtSpawn.Clear();
+            }
+            shop?.Remove();
+            shop = null;
+            bonus.ResetForArena(elapsed);
+            pickups.Clear();
+            for (int i = droppedWeapons.Count - 1; i >= 0; i--)
+                ExpireDroppedWeapon(i);
+        }
+
+        private void MovePlayers()
+        {
+            for (int i = 0; i < players.Count; i++)
+                players[i].EnterArena(map.PlayerStart(i));
+            combat.ClearArenaEffects();
+        }
+
+        internal void BuyNearby(PlayerController player) => shop?.BuyNearby(player);
+        internal void DrawHeavenShop(Camera camera, RunHud hud) => shop?.Draw(camera, hud, players);
+
+        internal void StartNextWaveEarly()
+        {
+            if (CanSkipLootBreak)
+                nextWave = elapsed;
+        }
+
+        internal void LeaveWeapon(WeaponLoadout.Entry entry, Vector2 position)
+        {
+            if (entry == null)
+                return;
+
+            Sprite sprite = WeaponSpriteLibrary.Get(entry.Weapon);
+            SpriteRenderer marker = SquareVisual.Create(transform, "Dropped " + entry.Weapon.DisplayName,
+                Vector2.zero, Vector2.one * 0.45f, entry.RarityColor, 2);
+            marker.transform.position = position;
+            marker.transform.rotation = Quaternion.Euler(0f, 0f, 45f);
+            if (sprite != null)
+            {
+                SpriteRenderer art = SquareVisual.Create(marker.transform, "Weapon Sprite", Vector2.zero, Vector2.one,
+                    Color.white, 3);
+                art.sprite = sprite;
+                float longestEdge = Mathf.Max(sprite.bounds.size.x, sprite.bounds.size.y);
+                art.transform.localScale = Vector3.one * (1.35f / Mathf.Max(0.001f, longestEdge));
+                art.transform.localRotation = Quaternion.Euler(0f, 0f, -45f);
+            }
+            droppedWeapons.Add(new DroppedWeapon { Entry = entry, Marker = marker, ExpiresAfterWave = wave + 1 });
+        }
+
+        internal bool PickUpWeapon(PlayerController player, int hand)
+        {
+            if (!BetweenWaves || Paused || !player.CanFight)
+                return false;
+
+            int nearest = FindNearbyWeapon(player);
+            if (nearest < 0)
+                return false;
+
+            Vector2 position = droppedWeapons[nearest].Marker.transform.position;
+            WeaponLoadout.Entry replaced = player.SwapWeapon(droppedWeapons[nearest].Entry, hand);
+            RemoveDroppedWeapon(nearest);
+            LeaveWeapon(replaced, position);
+            return true;
+        }
+
+        private int FindNearbyWeapon(PlayerController player)
+        {
+            int nearest = -1;
+            float closest = 1.1f * 1.1f;
+            Vector2 position = player.transform.position;
+            for (int i = 0; i < droppedWeapons.Count; i++)
+            {
+                Vector2 target = droppedWeapons[i].Marker.transform.position;
+                float distance = (target - position).sqrMagnitude;
+                if (distance < closest && map.CanMoveStraight(position, target, 0f))
+                {
+                    nearest = i;
+                    closest = distance;
+                }
+            }
+            return nearest;
+        }
+
+        internal void DrawWeaponComparisons(Camera camera, RunHud hud)
+        {
+            if (!BetweenWaves || Paused || Event.current.type != EventType.Repaint)
+                return;
+
+            int previousDrop = -1;
+            foreach (PlayerController player in players)
+            {
+                if (!player.CanFight)
+                    continue;
+                int nearest = FindNearbyWeapon(player);
+                if (nearest < 0)
+                    continue;
+                DroppedWeapon drop = droppedWeapons[nearest];
+                Vector3 screen = camera.WorldToScreenPoint(drop.Marker.transform.position);
+                hud.DrawWeaponComparison(player, drop.Entry, screen, nearest == previousDrop);
+                previousDrop = nearest;
+            }
+        }
+
+        private void RemoveDroppedWeapon(int index)
+        {
+            Destroy(droppedWeapons[index].Marker.gameObject);
+            droppedWeapons.RemoveAt(index);
+        }
+
+        private void ExpireDroppedWeapon(int index)
+        {
+            if (droppedWeapons[index].Entry.Weapon is MonoBehaviour weapon)
+                Destroy(weapon);
+            RemoveDroppedWeapon(index);
         }
 
         private void Update()
@@ -114,11 +345,9 @@ namespace ProjectHell
             if (threatBudget != null && threatBudget.IsCleared(enemies.Count))
             {
                 WavesCleared++;
-                if (RunIsComplete)
-                {
-                    EndRun($"Victory! All {maxWaves} waves cleared");
-                    return;
-                }
+                for (int i = droppedWeapons.Count - 1; i >= 0; i--)
+                    if (droppedWeapons[i].ExpiresAfterWave <= WavesCleared)
+                        ExpireDroppedWeapon(i);
 
                 threatBudget = null;
                 bossWave = false;
@@ -126,13 +355,18 @@ namespace ProjectHell
             }
 
             elapsed += Time.deltaTime;
-            bonus.Update(elapsed, living, Time.deltaTime);
-            UpdateWeaponCache();
+            if (!SectionCleared && !InHeavenShop)
+                bonus.Update(elapsed, living, Time.deltaTime);
 
             if (threatBudget == null)
             {
-                if (elapsed < nextWave)
+                if (elapsed < nextWave || SectionCleared || InHeavenShop)
                     return;
+                if (wave >= maxWaves)
+                {
+                    EndRun($"Victory! All {maxWaves} rounds cleared");
+                    return;
+                }
                 BeginWave(TeamLevel >= 4 || weaponPower >= living * 3);
             }
 
@@ -151,20 +385,68 @@ namespace ProjectHell
                 enemy.enabled = false;
         }
 
-        private void UpdateWeaponCache()
+        internal bool BuyWeaponLevel(PlayerController player, int hand)
         {
-            if (weaponCache == null && !weaponRewardPending && weaponObjectiveLevels != null &&
-                nextWeaponCache < weaponObjectiveLevels.Length &&
-                TeamLevel >= weaponObjectiveLevels[nextWeaponCache])
-                weaponCache = new WeaponCacheObjective(transform, map);
+            WeaponLoadout.Entry entry = player.EquippedEntry(hand);
+            int cost = entry == null ? 0 : entry.Level * 5;
+            if (entry == null || player.Money < cost || !entry.Improve(lootRandom))
+                return false;
+            player.AddMoney(-cost);
+            return true;
+        }
 
-            if (weaponCache == null || !weaponCache.Update(players, Time.deltaTime))
-                return;
+        internal WeaponLoadout.Entry BuyWeaponRoll(PlayerController player, Vector2 dropPosition, int rolls)
+        {
+            int price = LotteryPrice(rolls);
+            if (player.Money < price)
+                return null;
+            WeaponLoadout.Entry entry = RollWeapon(player);
+            if (entry == null)
+                return null;
+            LeaveWeapon(entry, dropPosition);
+            player.AddMoney(-price);
+            return entry;
+        }
 
-            weaponCache = null;
-            nextWeaponCache++;
-            weaponCacheSecured = true;
-            weaponRewardPending = true;
+        private WeaponLoadout.Entry RollWeapon(PlayerController player) =>
+            player.RollWeapon(lootRandom, gameObject, weaponRarityWeights.Roll(lootRandom));
+
+        internal WeaponLoadout.Entry[] RollFeaturedStock(int count)
+        {
+            int bestLevel = 1;
+            int bestRarity = (int)WeaponRarity.Common;
+            foreach (PlayerController player in players)
+            {
+                if (!player.CanFight)
+                    continue;
+                for (int hand = 0; hand < 2; hand++)
+                {
+                    WeaponLoadout.Entry entry = player.EquippedEntry(hand);
+                    if (entry == null)
+                        continue;
+                    bestLevel = Mathf.Max(bestLevel, entry.Level);
+                    bestRarity = Mathf.Max(bestRarity, (int)entry.Rarity);
+                }
+            }
+            int targetLevel = bestLevel + Mathf.Max(0, featuredLevelBonus);
+            int minimumRarity = Mathf.Clamp(Mathf.Max((int)featuredMinimumRarity, bestRarity + featuredRarityBonus),
+                (int)WeaponRarity.Common, (int)WeaponRarity.Unique);
+            var stock = new WeaponLoadout.Entry[count];
+            var names = new HashSet<string>();
+            for (int i = 0; i < count; i++)
+            {
+                WeaponRarity rarity = (WeaponRarity)Mathf.Max(minimumRarity, (int)weaponRarityWeights.Roll(lootRandom));
+                WeaponLoadout.Entry offer = players[0].RollWeapon(lootRandom, gameObject, rarity, names);
+                if (offer == null)
+                    continue;
+                names.Add(offer.Weapon.DisplayName);
+                while (offer.Level < targetLevel && offer.Improve(lootRandom))
+                {
+                    // Each level applies one compatible upgrade up to the weapon's stat caps.
+                }
+                stock[i] = offer;
+            }
+            return stock;
         }
 
         private void BeginWave(bool favorElite)
@@ -334,7 +616,16 @@ namespace ProjectHell
             EnemiesDefeated++;
             if (enemy == activeBoss)
                 activeBoss = null;
-            pickups.Drop(enemy.transform.position, enemy.Experience);
+            Vector2 point = enemy.transform.position;
+            int multiplier = hellRewards ? 2 : 1;
+            if (lootRandom.NextDouble() < enemy.ExperienceDropRate)
+                pickups.Drop(point, enemy.Experience * multiplier);
+            if (lootRandom.NextDouble() < enemy.MoneyDropRate * multiplier)
+                pickups.Drop(point + new Vector2(0.2f, 0f), (1 + enemy.Threat / 3) * multiplier, ExperiencePickups.Kind.Money);
+            if (lootRandom.NextDouble() < enemy.GoldDropRate * multiplier)
+                pickups.Drop(point + new Vector2(-0.2f, 0f), multiplier, ExperiencePickups.Kind.Gold);
+            if (lootRandom.NextDouble() < enemy.WeaponDropRate * multiplier)
+                LeaveWeapon(RollWeapon(players[0]), point);
             bonus.EnemyDefeated(enemy);
         }
 

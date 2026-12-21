@@ -42,6 +42,10 @@ MonoBehaviour:
   threat: 20
   maxHealth: 110
   experience: 28
+  experienceDropRate: 1
+  moneyDropRate: 1
+  goldDropRate: 1
+  weaponDropRate: 1
   speed: 2.35
   radius: 0.45
   color: {r: 0.9, g: 0.16, b: 0.32, a: 1}

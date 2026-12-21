@@ -397,7 +397,7 @@ MonoBehaviour:
   map: {fileID: 1792813103}
   conductor: {fileID: 1792813104}
   combat: {fileID: 1792813105}
-  randomSeed: 1
+  randomSeed: 0
 --- !u!114 &1792813103
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -409,10 +409,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 94603e23d055454eb019081167417a12, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  seed: 177
-  roomWidth: 19
-  roomHeight: 13
-  islandCount: 10
+  seed: 42
+  roomWidth: 13
+  roomHeight: 9
+  islandCount: 7
   hazardPrefabs:
   - {fileID: 1002, guid: c76f71b0a1df428c92eed37c9dcbac28, type: 3}
   - {fileID: 1002, guid: 98de0ac2440549d89950734f36f8ebb2, type: 3}
@@ -459,14 +459,9 @@ MonoBehaviour:
   wavesPerThreatTier: 1
   enemiesPerBatch: 3
   spawnInterval: 2
-  intermission: 2
-  weaponObjectiveLevels:
-  - 10
-  - 30
-  - 50
-  - 70
+  intermission: 60
   bossPrefab: {fileID: 1002, guid: 867ca287fea04d31b41cefa104d16d6b, type: 3}
-  bossWaveInterval: 25
+  bossWaveInterval: 20
 --- !u!114 &1792813105
 MonoBehaviour:
   m_ObjectHideFlags: 0

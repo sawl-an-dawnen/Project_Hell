@@ -9,23 +9,35 @@ namespace ProjectHell
         [SerializeField, Min(1)] private int threat = 2;
         [SerializeField, Min(1)] private int maxHealth = 3;
         [SerializeField, Min(1)] private int experience = 2;
+        [SerializeField, Range(0f, 1f)] private float experienceDropRate = 1f;
+        [SerializeField, Range(0f, 1f)] private float moneyDropRate = 0.65f;
+        [SerializeField, Range(0f, 1f)] private float goldDropRate = 0.08f;
+        [SerializeField, Range(0f, 1f)] private float weaponDropRate = 0.04f;
         [SerializeField, Min(0f)] private float speed = 1.6f;
         [SerializeField, Range(0.15f, 0.45f)] private float radius = 0.29f;
         [SerializeField] private Color color = new Color(0.94f, 0.29f, 0.35f);
         [SerializeField] private MonoBehaviour steering;
         [SerializeField] private EnemyCharge charge;
+        [SerializeField] private SpriteRenderer bodyVisual;
 
         private MapGenerationController map;
         private WeaponCombat combat;
         private IReadOnlyList<PlayerController> players;
         private SpriteRenderer body;
+        private Color bodyTint;
+        private Quaternion bodyPose;
+        private Vector3 bodyOffset;
         private int health;
         private float slowMultiplier = 1f;
         private float slowUntil;
 
         public int Threat => threat;
         public int Experience => experience;
-        public Bounds HitBounds => body.bounds;
+        internal float ExperienceDropRate => experienceDropRate;
+        internal float MoneyDropRate => moneyDropRate;
+        internal float GoldDropRate => goldDropRate;
+        internal float WeaponDropRate => weaponDropRate;
+        public Bounds HitBounds => new Bounds(transform.position, new Vector3(radius * 2f, radius * 2f, 0f));
         internal int Health => health;
         internal int MaxHealth => maxHealth;
         public event Action<EnemyController> Defeated;
@@ -36,7 +48,11 @@ namespace ProjectHell
             combat = weapons;
             players = roster;
             health = maxHealth;
-            body = SquareVisual.Create(transform, "Body", Vector2.zero, Vector2.one * (radius * 2f), color, 1);
+            body = bodyVisual != null && bodyVisual.sprite != null ? bodyVisual :
+                SquareVisual.Create(transform, "Body", Vector2.zero, Vector2.one * (radius * 2f), color, 1);
+            bodyTint = body.color;
+            bodyPose = Quaternion.Inverse(transform.rotation) * body.transform.rotation;
+            bodyOffset = transform.InverseTransformPoint(body.transform.position);
         }
 
         private void Update()
@@ -62,10 +78,13 @@ namespace ProjectHell
             if (target == null)
                 return;
 
-            body.color = Color.Lerp(body.color, color, 8f * Time.deltaTime);
+            body.color = Color.Lerp(body.color, bodyTint, 8f * Time.deltaTime);
             float speedMultiplier = Time.time < slowUntil ? slowMultiplier : 1f;
             if (charge != null && charge.Advance(target, players, map, radius, speedMultiplier))
+            {
+                FaceMovement(position);
                 return;
+            }
 
             Vector2 targetPosition = target.transform.position;
             Vector2 destination = steering is IEnemySteering behavior
@@ -78,11 +97,24 @@ namespace ProjectHell
                 speedMultiplier *= dodger.SpeedMultiplier;
             Vector2 step = Vector2.ClampMagnitude(waypoint - position, speed * speedMultiplier * Time.deltaTime);
             transform.position = map.Move(position, step, radius);
+            FaceMovement(position);
             if (steering is EnemyProjectileAttack attack)
                 attack.TryFire(transform.position, target, map, combat);
             if ((targetPosition - (Vector2)transform.position).sqrMagnitude < Mathf.Pow(radius + PlayerController.CollisionRadius, 2) &&
                 map.CanMoveStraight(transform.position, targetPosition, 0f))
                 target.TakeDamage(1);
+        }
+
+        private void FaceMovement(Vector2 previousPosition)
+        {
+            Vector2 movement = (Vector2)transform.position - previousPosition;
+            if (movement.sqrMagnitude < 0.00000001f)
+                return;
+
+            Vector3 local = transform.InverseTransformDirection(movement);
+            Quaternion heading = Quaternion.Euler(0f, 0f, Mathf.Atan2(local.y, local.x) * Mathf.Rad2Deg);
+            body.transform.SetPositionAndRotation(transform.TransformPoint(heading * bodyOffset),
+                transform.rotation * heading * bodyPose);
         }
 
         private void OnDisable()

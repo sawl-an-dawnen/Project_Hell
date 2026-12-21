@@ -6,24 +6,58 @@ namespace ProjectHell
 {
     internal sealed class WeaponLoadout
     {
-        public const int Capacity = 4;
-        public const int Stowed = -1;
-        private readonly List<Entry> owned = new List<Entry>(Capacity);
-        private readonly HashSet<IWeapon> claimed = new HashSet<IWeapon>();
-        private readonly int[] equipped = { -1, -1 };
+        private readonly Entry[] equipped = new Entry[2];
         private MonoBehaviour[] catalog = Array.Empty<MonoBehaviour>();
 
         internal sealed class Entry
         {
             public IWeapon Weapon { get; }
-            public int Hand { get; set; } = Stowed;
-            public float ReadyAt { get; set; }
+            public WeaponRarity Rarity { get; set; }
+            internal string RarityName => Rarity == WeaponRarity.GodLike ? "God Like" : Rarity.ToString();
+            internal Color RarityColor => Rarity switch
+            {
+                WeaponRarity.Uncommon => new Color(0.43f, 0.94f, 0.53f),
+                WeaponRarity.Rare => new Color(0.38f, 0.72f, 1f),
+                WeaponRarity.Epic => new Color(0.78f, 0.49f, 1f),
+                WeaponRarity.Legendary => new Color(1f, 0.66f, 0.28f),
+                WeaponRarity.GodLike => new Color(1f, 0.36f, 0.42f),
+                WeaponRarity.Unique => new Color(0.38f, 1f, 0.92f),
+                _ => new Color(0.86f, 0.88f, 0.92f)
+            };
+            internal WeaponFireProfile Profile { get; }
+            internal WeaponFireState FireState { get; }
+            public int Level { get; private set; } = 1;
+            public string Label => $"{Weapon.DisplayName} · {RarityName} · Lv {Level}";
 
-            public Entry(IWeapon weapon) => Weapon = weapon;
+            public Entry(IWeapon weapon)
+            {
+                Weapon = weapon;
+                Profile = (weapon as IWeaponFireProfile)?.FireProfile ?? new WeaponFireProfile();
+                FireState = new WeaponFireState(Profile);
+            }
+
+            internal bool Improve(System.Random random)
+            {
+                if (!ApplyRandomStat(random))
+                    return false;
+                Level++;
+                return true;
+            }
+
+            internal bool ApplyRandomStat(System.Random random)
+            {
+                if (!(Weapon is IUpgradeableWeapon weapon))
+                    return false;
+                var options = new List<IUpgrade>();
+                foreach (IUpgrade upgrade in weapon.Upgrades)
+                    if (upgrade.IsAvailable)
+                        options.Add(upgrade);
+                if (options.Count == 0)
+                    return false;
+                options[random.Next(options.Count)].Apply();
+                return true;
+            }
         }
-
-        public IReadOnlyList<Entry> Owned => owned;
-        public bool IsFull => owned.Count >= Capacity;
 
         internal static IEnumerable<IWeapon> StartingOptions(MonoBehaviour starter, MonoBehaviour[] availableWeapons)
         {
@@ -52,80 +86,53 @@ namespace ProjectHell
             if (selected == null)
                 return;
 
-            owned.Add(new Entry(selected));
-            claimed.Add(selected);
-            Assign(0, 1);
+            // Each hand needs its own cooldown, upgrade state, and sustained visual.
+            var source = (MonoBehaviour)selected;
+            equipped[0] = CreateInstance(source, source.gameObject);
+            equipped[1] = CreateInstance(source, source.gameObject);
         }
 
-        public Entry Equipped(int hand) => equipped[hand] < 0 ? null : owned[equipped[hand]];
+        public Entry Equipped(int hand) => equipped[hand];
 
-        public IEnumerable<IUpgrade> AcquisitionOptions()
+        internal Entry RollWeapon(System.Random random, GameObject owner, WeaponRarity rarity,
+            ISet<string> excludedNames = null)
         {
-            var seen = new HashSet<IWeapon>();
-            int replace = IsFull ? FindReplacement() : -1;
-            Entry replaced = replace >= 0 ? owned[replace] : null;
-            foreach (MonoBehaviour candidate in catalog)
-                if (candidate is IWeapon weapon && seen.Add(weapon) && !claimed.Contains(weapon))
-                {
-                    string label = replace >= 0
-                        ? $"{weapon.DisplayName} replaces {owned[replace].Weapon.DisplayName}"
-                        : $"Acquire {weapon.DisplayName}";
-                    yield return new UpgradeOption(label, () => !claimed.Contains(weapon) &&
-                        (replace < 0 ? !IsFull : owned[replace] == replaced &&
-                            replace != equipped[0] && replace != equipped[1]), () =>
-                    {
-                        claimed.Add(weapon);
-                        if (replace < 0)
-                            owned.Add(new Entry(weapon));
-                        else
-                        {
-                            if (owned[replace].Weapon is ISustainedWeapon sustained)
-                                sustained.StopVisual();
-                            owned[replace] = new Entry(weapon);
-                        }
-                    });
-                }
-        }
-
-        private int FindReplacement()
-        {
-            int stowed = owned.FindIndex(entry => entry.Hand == Stowed);
-            if (stowed >= 0)
-                return stowed;
-            for (int index = 0; index < owned.Count; index++)
-                if (index != equipped[0] && index != equipped[1])
-                    return index;
-            throw new InvalidOperationException("A full loadout must have an unequipped weapon.");
-        }
-
-        public void Assign(int index, int hand)
-        {
-            if (index < 0 || index >= owned.Count || hand < Stowed || hand > 1)
-                return;
-
-            Entry entry = owned[index];
-            int previousHand = entry.Hand;
-            if (previousHand >= 0 && equipped[previousHand] == index)
-                equipped[previousHand] = -1;
-
-            entry.Hand = hand;
-            if (previousHand >= 0 && equipped[previousHand] < 0)
-                Cycle(previousHand);
-            if (hand >= 0)
-                equipped[hand] = index;
-        }
-
-        public void Cycle(int hand)
-        {
-            for (int offset = 1; offset <= owned.Count; offset++)
+            if (catalog.Length == 0)
+                return null;
+            MonoBehaviour source;
+            if (excludedNames != null)
             {
-                int index = (equipped[hand] + offset) % owned.Count;
-                if (owned[index].Hand == hand)
-                {
-                    equipped[hand] = index;
-                    return;
-                }
+                var distinct = new List<MonoBehaviour>();
+                foreach (MonoBehaviour candidate in catalog)
+                    if (!excludedNames.Contains(((IWeapon)candidate).DisplayName))
+                        distinct.Add(candidate);
+                source = distinct.Count > 0 ? distinct[random.Next(distinct.Count)] : catalog[random.Next(catalog.Length)];
             }
+            else
+                source = catalog[random.Next(catalog.Length)];
+            Entry entry = CreateInstance(source, owner);
+            entry.Rarity = rarity;
+            int bonuses = (int)entry.Rarity + 1;
+            while (bonuses-- > 0)
+                entry.ApplyRandomStat(random);
+            return entry;
+        }
+
+        private static Entry CreateInstance(MonoBehaviour source, GameObject owner)
+        {
+            var copy = (MonoBehaviour)owner.AddComponent(source.GetType());
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(source), copy);
+            return new Entry((IWeapon)copy);
+        }
+
+        internal Entry Swap(Entry entry, int hand)
+        {
+            Entry previous = equipped[hand];
+            previous?.FireState.CanSustain(false, Time.time);
+            if (previous?.Weapon is ISustainedWeapon sustained)
+                sustained.StopVisual();
+            equipped[hand] = entry;
+            return previous;
         }
     }
 }

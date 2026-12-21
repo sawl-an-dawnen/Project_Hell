@@ -23,11 +23,11 @@ namespace ProjectHell
             public readonly List<IUpgrade> Choices = new List<IUpgrade>();
             public int Highlight;
             public bool Chosen;
+            public float Deadline;
         }
 
         private readonly System.Random random;
         private readonly List<Offer> offers = new List<Offer>();
-        private float deadline;
         private string heading;
 
         public UpgradeSelection(int seed)
@@ -35,40 +35,27 @@ namespace ProjectHell
             random = new System.Random(unchecked(seed + 1619));
         }
 
-        public void DelayDeadline(float seconds) => deadline += seconds;
+        public void DelayDeadline(float seconds)
+        {
+            foreach (Offer offer in offers)
+                offer.Deadline += seconds;
+        }
 
-        public void Begin(int newLevel, IReadOnlyList<PlayerController> players, bool weaponReward, bool allowWeaponUpgrades)
+        public void Begin(int newLevel, IReadOnlyList<PlayerController> players)
         {
             offers.Clear();
-            heading = weaponReward ? "Weapon cache reward" : $"Team level {newLevel}";
-            deadline = Time.unscaledTime + 15f;
+            heading = $"Team level {newLevel}";
             foreach (PlayerController player in players)
             {
                 if (!player.CanFight)
                     continue;
 
-                var offer = new Offer { Player = player };
+                var offer = new Offer { Player = player, Deadline = Time.unscaledTime + 15f };
                 var eligible = new List<IUpgrade>();
-                if (weaponReward)
-                {
-                    eligible.AddRange(player.AcquisitionOptions());
-                    if (eligible.Count > 0 && player.LoadoutFull)
-                        offer.Choices.Add(new UpgradeOption("Keep current weapons", () => true, () => { }));
-                }
-                else
-                {
-                    foreach (var entry in Catalog)
-                        if (player.CanUpgrade(entry.Type))
-                            eligible.Add(new UpgradeOption(entry.Label, () => player.CanUpgrade(entry.Type),
-                                () => player.ApplyUpgrade(entry.Type)));
-                    if (allowWeaponUpgrades)
-                    {
-                        var weaponOptions = new List<IUpgrade>(player.EquippedUpgrades());
-                        AddRandomChoice(offer, eligible);
-                        AddRandomChoice(offer, weaponOptions);
-                        eligible.AddRange(weaponOptions);
-                    }
-                }
+                foreach (var entry in Catalog)
+                    if (player.CanUpgrade(entry.Type))
+                        eligible.Add(new UpgradeOption(entry.Label, () => player.CanUpgrade(entry.Type),
+                            () => player.ApplyUpgrade(entry.Type)));
 
                 while (offer.Choices.Count < 3 && eligible.Count > 0)
                     AddRandomChoice(offer, eligible);
@@ -95,13 +82,10 @@ namespace ProjectHell
                 if (offer.Chosen)
                     continue;
 
-                if (Time.unscaledTime >= deadline)
+                if (Time.unscaledTime >= offer.Deadline)
                     Select(offer, 0);
-                else
-                {
-                    ReadInput(offer);
+                else if (!ReadInput(offer))
                     ReadMouse(offer, index);
-                }
 
                 complete &= offer.Chosen;
             }
@@ -113,7 +97,7 @@ namespace ProjectHell
             Mouse mouse = Mouse.current;
             if (offer.Chosen || !offer.Player.UsesKeyboard || mouse?.leftButton.wasPressedThisFrame != true)
                 return;
-            Vector2 pointer = LoadoutMenu.ScreenPointer(mouse);
+            Vector2 pointer = RunMenu.ScreenPointer(mouse);
             Rect panel = Panel();
             for (int i = 0; i < offer.Choices.Count; i++)
                 if (ChoiceRect(panel, playerIndex, i).Contains(pointer))
@@ -123,11 +107,13 @@ namespace ProjectHell
                 }
         }
 
-        private static void ReadInput(Offer offer)
+        private static bool ReadInput(Offer offer)
         {
             int choice = offer.Player.ReadUpgradeChoice(ref offer.Highlight, offer.Choices.Count);
-            if (choice >= 0)
-                Select(offer, choice);
+            if (choice < 0 || choice >= offer.Choices.Count)
+                return false;
+            Select(offer, choice);
+            return true;
         }
 
         private static void Select(Offer offer, int index)
@@ -143,13 +129,14 @@ namespace ProjectHell
             Rect panel = Panel();
             GUI.Box(panel, GUIContent.none);
             GUI.Label(new Rect(panel.x + 10f, panel.y + 5f, panel.width - 20f, 22f),
-                $"{heading}   |   {Mathf.CeilToInt(Mathf.Max(0f, deadline - Time.unscaledTime))}s");
+                heading);
             for (int index = 0; index < offers.Count; index++)
             {
                 Offer offer = offers[index];
-                string controls = offer.Player.UsesKeyboard ? "1–3 or click" : "D-pad up/down, A";
-                GUI.Label(new Rect(panel.x + 10f, panel.y + 30f + index * 99f, panel.width - 20f, 22f),
-                    $"{offer.Player.name}   |   {(offer.Chosen ? "Ready" : controls)}");
+                string controls = offer.Player.UsesKeyboard ? $"1-{offer.Choices.Count} or click" : "D-pad up/down, A";
+                string status = offer.Chosen ? "Ready" : $"{controls}  |  {Mathf.CeilToInt(Mathf.Max(0f, offer.Deadline - Time.unscaledTime))}s";
+                GUI.Label(new Rect(panel.x + 10f, panel.y + 30f + OfferOffset(index), panel.width - 20f, 22f),
+                    $"{offer.Player.name}   |   {status}");
                 if (offer.Chosen)
                     continue;
 
@@ -166,11 +153,19 @@ namespace ProjectHell
         private Rect Panel()
         {
             float width = Mathf.Min(520f, Screen.width - 20f);
-            float height = 36f + offers.Count * 99f;
+            float height = 36f + OfferOffset(offers.Count);
             return new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
         }
 
-        private static Rect ChoiceRect(Rect panel, int player, int choice) =>
-            new Rect(panel.x + 10f, panel.y + 52f + player * 99f + choice * 24f, panel.width - 20f, 22f);
+        private float OfferOffset(int index)
+        {
+            float offset = 0f;
+            for (int i = 0; i < index; i++)
+                offset += 27f + offers[i].Choices.Count * 24f;
+            return offset;
+        }
+
+        private Rect ChoiceRect(Rect panel, int player, int choice) =>
+            new Rect(panel.x + 10f, panel.y + 52f + OfferOffset(player) + choice * 24f, panel.width - 20f, 22f);
     }
 }

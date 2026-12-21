@@ -459,14 +459,9 @@ MonoBehaviour:
   wavesPerThreatTier: 1
   enemiesPerBatch: 3
   spawnInterval: 2
-  intermission: 2
-  weaponObjectiveLevels:
-  - 10
-  - 30
-  - 50
-  - 70
+  intermission: 60
   bossPrefab: {fileID: 1002, guid: 867ca287fea04d31b41cefa104d16d6b, type: 3}
-  bossWaveInterval: 25
+  bossWaveInterval: 20
 --- !u!114 &1792813105
 MonoBehaviour:
   m_ObjectHideFlags: 0

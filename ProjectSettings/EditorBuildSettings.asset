@@ -9,17 +9,8 @@ EditorBuildSettings:
     path: Assets/Scenes/StartMenu.unity
     guid: 102c825618e74d1eace71a92fd38334d
   - enabled: 1
-    path: Assets/Scenes/SampleScene.unity
+    path: Assets/Scenes/Standard.unity
     guid: 8c9cfa26abfee488c85f1582747f6a02
-  - enabled: 1
-    path: Assets/Scenes/WideArena.unity
-    guid: 15bc209c15e74827bd4f0032c750aa1f
-  - enabled: 1
-    path: Assets/Scenes/HardArena.unity
-    guid: ceb5ea3d4d6840218e779b1f82e5968b
-  - enabled: 1
-    path: Assets/Scenes/RandomArena.unity
-    guid: 6115787da9f740c5acbbf36320b6182b
   m_configObjects:
     com.unity.dt.app-ui: {fileID: 11400000, guid: 1b1c20d82303e4b5781c3ef50ac1449f, type: 2}
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 2bcd2660ca9b64942af0de543d8d7100, type: 3}

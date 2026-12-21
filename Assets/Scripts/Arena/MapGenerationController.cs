@@ -33,21 +33,28 @@ namespace ProjectHell
 
         public void Generate(int? seedOverride = null)
         {
+            Seed = seedOverride ?? seed;
+            BuildLayout(ArenaLayout.Generate(Seed, islandCount, roomWidth, roomHeight), "Generated Arena");
+            PlaceHazards(new System.Random(unchecked(Seed + 997)));
+        }
+
+        internal void GenerateHeavenShop() => BuildLayout(ArenaLayout.HeavenShop(), "Heaven Shop");
+
+        private void BuildLayout(ArenaLayout nextGrid, string label)
+        {
             if (layout != null)
             {
                 layout.gameObject.SetActive(false);
                 Destroy(layout.gameObject);
             }
-            layout = new GameObject("Generated Arena").transform;
+            layout = new GameObject(label).transform;
             layout.SetParent(transform, false);
             walls.Clear();
             spawnPoints.Clear();
             hazards.Clear();
             routes.Clear();
-            Seed = seedOverride ?? seed;
-            grid = ArenaLayout.Generate(Seed, islandCount, roomWidth, roomHeight);
+            grid = nextGrid;
             BuildTerrain();
-            PlaceHazards(new System.Random(unchecked(Seed + 997)));
         }
 
         public Vector2 PlayerStart(int slot) => new Vector2((slot - 1.5f) * 1.5f, -1f);

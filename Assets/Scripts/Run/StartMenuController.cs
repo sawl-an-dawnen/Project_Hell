@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -7,19 +6,12 @@ namespace ProjectHell
 {
     public sealed class StartMenuController : MonoBehaviour
     {
-        private enum Page { Mode, Join, Weapon, Arena, Online }
-
-        [Serializable]
-        private struct Arena
-        {
-            public string label;
-            public string scenePath;
-        }
+        private enum Page { Mode, Join, Weapon, Online, Settings, PermanentStats }
 
         [SerializeField] private PlayerController playerPrefab;
-        [SerializeField] private Arena[] arenas;
 
         private readonly RunMenu menu = new RunMenu();
+        private readonly GameSettingsMenu settings = new GameSettingsMenu();
         private readonly Gamepad[] devices = new Gamepad[2];
         private readonly string[] selectedWeapons = new string[2];
         private readonly List<string> weaponNames = new List<string>();
@@ -35,9 +27,9 @@ namespace ProjectHell
                     if (!weaponNames.Contains(weapon.DisplayName))
                         weaponNames.Add(weapon.DisplayName);
 
-            if (arenas == null || arenas.Length == 0 || weaponNames.Count == 0)
+            if (weaponNames.Count == 0)
             {
-                Debug.LogError("Assign arena scenes and a player prefab with a starting weapon to the start menu.", this);
+                Debug.LogError("Assign a player prefab with a starting weapon to the start menu.", this);
                 enabled = false;
                 return;
             }
@@ -49,6 +41,13 @@ namespace ProjectHell
         {
             if (loading)
                 return;
+
+            if (page == Page.Settings)
+            {
+                if (settings.ReadBack())
+                    ShowMode();
+                return;
+            }
 
             if (page != Page.Mode && BackPressed())
             {
@@ -69,6 +68,17 @@ namespace ProjectHell
             switch (page)
             {
                 case Page.Mode:
+                    if (choice == 4)
+                    {
+                        ShowPermanentStats();
+                        return;
+                    }
+                    if (choice == 3)
+                    {
+                        page = Page.Settings;
+                        settings.Show();
+                        return;
+                    }
                     if (choice == 2)
                     {
                         page = Page.Online;
@@ -86,6 +96,15 @@ namespace ProjectHell
                     else
                         ShowWeapons(0);
                     break;
+                case Page.PermanentStats:
+                    if (choice == GlobalProgression.StatNames.Length)
+                        ShowMode();
+                    else
+                    {
+                        GlobalProgression.Buy(choice);
+                        ShowPermanentStats();
+                    }
+                    break;
                 case Page.Join:
                 case Page.Online:
                     Back();
@@ -101,26 +120,14 @@ namespace ProjectHell
                     if (weaponPlayer + 1 < playerCount)
                         ShowWeapons(weaponPlayer + 1);
                     else
-                        ShowArenas();
-                    break;
-                case Page.Arena:
-                    if (choice == arenas.Length)
-                    {
-                        Back();
-                        break;
-                    }
-
-                    var players = new RunSetup.Player[playerCount];
-                    for (int slot = 0; slot < playerCount; slot++)
-                        players[slot] = new RunSetup.Player(devices[slot], selectedWeapons[slot]);
-                    loading = RunSceneLoader.Load(arenas[choice].scenePath, new RunSetup(players));
+                        StartRun();
                     break;
             }
         }
 
         private bool AcceptsDevice(Gamepad device)
         {
-            if (page == Page.Mode || page == Page.Online)
+            if (page == Page.Mode || page == Page.Online || page == Page.PermanentStats)
                 return true;
 
             int slot = page == Page.Weapon ? weaponPlayer : 0;
@@ -157,7 +164,21 @@ namespace ProjectHell
         private void ShowMode()
         {
             page = Page.Mode;
-            menu.Show("Project Hell", "Single Player", "Couch Co-op", "Online Multiplayer");
+            menu.Show("HEAVEN OR HELL", "Single Player", "Couch Co-op", "Online Multiplayer", "Settings", "Permanent Upgrades");
+        }
+
+        private void ShowPermanentStats()
+        {
+            page = Page.PermanentStats;
+            var choices = new List<string>();
+            for (int i = 0; i < GlobalProgression.StatNames.Length; i++)
+            {
+                int rank = GlobalProgression.Rank(i);
+                string price = rank >= 5 ? "Max rank" : $"{GlobalProgression.Cost(i)} gold";
+                choices.Add($"{GlobalProgression.StatNames[i]} · Rank {rank}/5 · {price}");
+            }
+            choices.Add("Back");
+            menu.Show($"Permanent Upgrades · {GlobalProgression.Gold} gold", choices.ToArray());
         }
 
         private void ShowJoin()
@@ -178,23 +199,18 @@ namespace ProjectHell
             menu.Show($"Player {slot + 1} starting weapon  |  {device}", options.ToArray());
         }
 
-        private void ShowArenas()
+        private void StartRun()
         {
-            page = Page.Arena;
-            var options = new string[arenas.Length + 1];
-            for (int index = 0; index < arenas.Length; index++)
-                options[index] = arenas[index].label;
-            options[arenas.Length] = "Back";
-            menu.Show("Choose an arena", options);
+            var players = new RunSetup.Player[playerCount];
+            for (int slot = 0; slot < playerCount; slot++)
+                players[slot] = new RunSetup.Player(devices[slot], selectedWeapons[slot]);
+            loading = RunSceneLoader.Load(RunSceneLoader.StandardArena, new RunSetup(players));
         }
 
         private void Back()
         {
             switch (page)
             {
-                case Page.Arena:
-                    ShowWeapons(playerCount - 1);
-                    break;
                 case Page.Weapon when weaponPlayer > 0:
                     ShowWeapons(weaponPlayer - 1);
                     break;
@@ -207,6 +223,12 @@ namespace ProjectHell
             }
         }
 
-        private void OnGUI() => menu.Draw();
+        private void OnGUI()
+        {
+            if (page == Page.Settings)
+                settings.Draw();
+            else
+                menu.Draw();
+        }
     }
 }

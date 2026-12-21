@@ -8,7 +8,8 @@ namespace ProjectHell
     public sealed class LevelController : MonoBehaviour
     {
         private const int MaxLocalPlayers = 2;
-        private enum MenuMode { Playing, Paused, Results }
+        private const float ResumeCountdownSeconds = 3f;
+        private enum MenuMode { Playing, Paused, Settings, Results }
         private static readonly Color[] PlayerColors =
         {
             new Color(0.34f, 0.9f, 0.81f), new Color(1f, 0.73f, 0.36f)
@@ -22,6 +23,9 @@ namespace ProjectHell
 
         private readonly List<PlayerController> players = new List<PlayerController>();
         private readonly RunMenu menu = new RunMenu();
+        private readonly GameSettingsMenu settings = new GameSettingsMenu();
+        private readonly RunStatsPanel controls = new RunStatsPanel();
+        private bool showingControls;
         private readonly RunStatsPanel stats = new RunStatsPanel();
         private readonly RunHud hud = new RunHud();
         private Camera arenaCamera;
@@ -30,12 +34,12 @@ namespace ProjectHell
         private int selectedThroughLevel = 1;
         private float? previousTimeScale;
         private bool selectionInProgress;
-        private bool weaponRewardSelection;
         private bool keyboardClaimed;
         private bool allowLateJoin;
         private MenuMode menuMode;
         private int menuClosedFrame = -1;
         private float manualPauseStarted;
+        private float resumeAt = -1f;
 
         private void Awake()
         {
@@ -79,7 +83,9 @@ namespace ProjectHell
             {
                 menuMode = MenuMode.Paused;
                 manualPauseStarted = Time.unscaledTime;
-                menu.Show("Paused", "Resume", "Restart", "Start menu");
+                showingControls = false;
+                menu.Show("Paused", "Resume", "Controls", "Settings", "Restart", "Start menu");
+                controls.CaptureControls();
                 PauseRun();
                 stats.Capture(players, conductor, map.Seed);
                 return;
@@ -108,46 +114,67 @@ namespace ProjectHell
                 else if (allowLateJoin && !conductor.Paused && players.Count < MaxLocalPlayers)
                     AddPlayer(pad, players.Count);
             }
-            for (int slot = 0; slot < players.Count; slot++)
-                players[slot].UpdateLoadoutPointer(LoadoutArea(slot));
+
+            if (conductor.CanSkipLootBreak)
+            {
+                if (players.Exists(player => player.CanFight &&
+                    (player.UsesKeyboard ? keyboard?.nKey.wasPressedThisFrame == true :
+                        player.AssignedGamepad?.selectButton.wasPressedThisFrame == true)))
+                    conductor.StartNextWaveEarly();
+            }
         }
 
         private void LateUpdate()
         {
             if (menuMode != MenuMode.Playing || menuClosedFrame == Time.frameCount)
                 return;
-            if (conductor.Ended || conductor.RunIsComplete || !players.Exists(player => player.CanFight))
+            if (conductor.Ended || !players.Exists(player => player.CanFight))
             {
                 ResumeRun();
                 return;
             }
 
+            if (resumeAt >= 0f)
+            {
+                if (GameSettingsMenu.CountdownEnabled && Time.unscaledTime < resumeAt)
+                    return;
+                resumeAt = -1f;
+                ResumeRun();
+                return;
+            }
+
             TeamProgression progression = conductor.Progression;
+            bool completedSelection = selectionInProgress;
             if (selectionInProgress)
             {
                 PauseRun();
                 if (!upgrades.ProcessChoices())
                     return;
                 selectionInProgress = false;
-                if (!weaponRewardSelection)
-                    selectedThroughLevel++;
+                selectedThroughLevel++;
             }
             else
             {
                 pickups.Update(players, progression, Time.deltaTime);
             }
 
-            weaponRewardSelection = conductor.TakeWeaponReward();
-            if (!weaponRewardSelection && selectedThroughLevel >= progression.Level)
+            if (selectedThroughLevel >= progression.Level)
             {
-                ResumeRun();
+                if (completedSelection && GameSettingsMenu.CountdownEnabled)
+                    resumeAt = Time.unscaledTime + ResumeCountdownSeconds;
+                else
+                {
+                    if (conductor.UpdatePortals())
+                        arenaCamera.GetComponent<PlayerCamera>().Initialize(map, players);
+                    ResumeRun();
+                }
                 return;
             }
 
             PauseRun();
             selectionInProgress = true;
             int nextLevel = selectedThroughLevel + 1;
-            upgrades.Begin(nextLevel, players, weaponRewardSelection, conductor.CanOfferWeaponUpgrades(nextLevel));
+            upgrades.Begin(nextLevel, players);
         }
 
         private bool PausePressed()
@@ -159,11 +186,19 @@ namespace ProjectHell
                     return true;
 
             Mouse mouse = Mouse.current;
-            return mouse?.leftButton.wasPressedThisFrame == true && PauseButton().Contains(LoadoutMenu.ScreenPointer(mouse));
+            return mouse?.leftButton.wasPressedThisFrame == true && PauseButton().Contains(RunMenu.ScreenPointer(mouse));
         }
 
         private void UpdateMenu()
         {
+            if (menuMode == MenuMode.Settings)
+            {
+                if (players.Exists(player => player.AssignedGamepad?.startButton.wasPressedThisFrame == true) ||
+                    settings.ReadBack())
+                    menuMode = MenuMode.Paused;
+                return;
+            }
+
             if (menuMode == MenuMode.Paused && Keyboard.current?.escapeKey.wasPressedThisFrame == true)
             {
                 CloseMenu();
@@ -177,7 +212,7 @@ namespace ProjectHell
                         return;
                     }
 
-            stats.ReadInput(StatsArea());
+            ActivePanel.ReadInput(StatsArea());
             int choice = menu.ReadChoice(out _, MenuArea());
             if (choice < 0)
                 return;
@@ -188,6 +223,16 @@ namespace ProjectHell
                     if (choice == 0)
                         CloseMenu();
                     else if (choice == 1)
+                    {
+                        showingControls = !showingControls;
+                        menu.SetOption(1, showingControls ? "Run stats" : "Controls");
+                    }
+                    else if (choice == 2)
+                    {
+                        settings.Show();
+                        menuMode = MenuMode.Settings;
+                    }
+                    else if (choice == 3)
                         Restart();
                     else
                         RunSceneLoader.Load(RunSceneLoader.StartScene);
@@ -205,6 +250,8 @@ namespace ProjectHell
         {
             if (menuMode == MenuMode.Paused && selectionInProgress)
                 upgrades.DelayDeadline(Time.unscaledTime - manualPauseStarted);
+            if (menuMode == MenuMode.Paused && resumeAt >= 0f)
+                resumeAt += Time.unscaledTime - manualPauseStarted;
             menuMode = MenuMode.Playing;
             menuClosedFrame = Time.frameCount;
         }
@@ -254,48 +301,93 @@ namespace ProjectHell
             if (menuMode != MenuMode.Playing)
             {
                 menu.Draw(MenuArea());
-                stats.Draw(StatsArea());
+                ActivePanel.Draw(StatsArea());
                 return;
             }
 
             GUI.Box(PauseButton(), "Pause");
             GUILayout.BeginArea(new Rect(10, 10, 480, 200), GUI.skin.box);
             GUILayout.Label($"Seed {map.Seed}   |   {conductor.Status}");
+            if (conductor.BetweenWaves && !conductor.Paused)
+                GUILayout.Label(conductor.InHeavenShop ? "Walk up to an offer and press G / A to buy." :
+                    conductor.PortalsReady ? "Enter Heaven to shop or Hell for boosted loot." :
+                    "Collect loot and use Q / E or LB / RB to swap nearby weapons.");
             if (allowLateJoin && players.Count < MaxLocalPlayers)
                 GUILayout.Label(players[0].UsesKeyboard && !keyboardClaimed
                     ? "Keyboard / mouse or gamepad Start for P1"
                     : players[0].UsesKeyboard ? "Gamepad Start joins P2" : "Gamepad Start or keyboard Enter joins P2");
-            if (!string.IsNullOrEmpty(conductor.Objective))
+            if (!conductor.PortalsReady && !conductor.InHeavenShop && !string.IsNullOrEmpty(conductor.Objective))
                 GUILayout.Label(conductor.Objective);
-            if (!string.IsNullOrEmpty(conductor.WeaponObjective))
-                GUILayout.Label(conductor.WeaponObjective);
             if (!string.IsNullOrEmpty(conductor.BossStatus))
                 GUILayout.Label(conductor.BossStatus);
             GUILayout.EndArea();
             hud.Draw(players, conductor.Progression);
             if (!conductor.Paused)
             {
-                bool cacheArrowDrawn = hud.DrawObjectiveArrow(arenaCamera, conductor.WeaponTarget, 0f);
-                hud.DrawObjectiveArrow(arenaCamera, conductor.BonusTarget, cacheArrowDrawn ? 52f : 0f);
+                conductor.DrawWeaponComparisons(arenaCamera, hud);
+                if (conductor.PortalsReady)
+                {
+                    DrawRoutePortal(conductor.HeavenTarget);
+                    DrawRoutePortal(conductor.HellTarget, 48f);
+                }
+                else if (conductor.InHeavenShop)
+                    conductor.DrawHeavenShop(arenaCamera, hud);
+                else
+                    hud.DrawObjectiveArrow(arenaCamera, conductor.BonusTarget, 0f);
             }
-            if (conductor.Paused)
+            if (selectionInProgress)
                 upgrades.Draw();
-            else
+            else if (resumeAt >= 0f)
+                GUI.Box(new Rect((Screen.width - 210f) * 0.5f, (Screen.height - 42f) * 0.5f, 210f, 42f),
+                    $"Action resumes in {Mathf.CeilToInt(Mathf.Max(0f, resumeAt - Time.unscaledTime))}");
+            else if (!conductor.Paused)
             {
                 for (int slot = 0; slot < players.Count; slot++)
-                    if (players[slot].LoadoutOpen)
-                        players[slot].DrawLoadout(LoadoutArea(slot));
+                {
+                    PlayerController player = players[slot];
+                    if (player.CanFight && player.UsesKeyboard && Mouse.current != null)
+                    {
+                        Vector2 pointer = RunMenu.ScreenPointer(Mouse.current);
+                        if (!PauseButton().Contains(pointer) &&
+                            (!conductor.CanSkipLootBreak || !ContinueButton().Contains(pointer)))
+                            DrawReticle(pointer);
+                    }
+                }
+            }
+
+            if (conductor.CanSkipLootBreak)
+            {
+                string action = conductor.FinalLootBreak ? "Finish run" : "Start next round";
+                if (GUI.Button(ContinueButton(), $"{action}   [N / View]"))
+                    conductor.StartNextWaveEarly();
             }
         }
 
-        private static Rect LoadoutArea(int slot)
+        private RunStatsPanel ActivePanel => menuMode == MenuMode.Paused && showingControls ? controls : stats;
+
+        private void DrawRoutePortal(ObjectiveMarker marker, float inset = 0f)
         {
-            float width = Mathf.Min(370f, (Screen.width - 30f) * 0.5f);
-            return new Rect(10f + slot * (width + 10f),
-                Mathf.Clamp(Screen.height - RunHud.BottomHeight - 206f, 0f, 210f), width, 198f);
+            if (hud.DrawObjectiveArrow(arenaCamera, marker, inset))
+                return;
+            Vector3 screen = arenaCamera.WorldToScreenPoint(marker.Position);
+            GUI.Box(new Rect(screen.x - 50f, Screen.height - screen.y - 42f, 100f, 24f), marker.Label);
+        }
+
+        private static void DrawReticle(Vector2 pointer)
+        {
+            GUI.DrawTexture(new Rect(pointer.x - 10f, pointer.y - 1f, 6f, 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(pointer.x + 4f, pointer.y - 1f, 6f, 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(pointer.x - 1f, pointer.y - 10f, 2f, 6f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(pointer.x - 1f, pointer.y + 4f, 2f, 6f), Texture2D.whiteTexture);
         }
 
         private static Rect PauseButton() => new Rect(Screen.width - 90f, 10f, 80f, 30f);
+
+        private static Rect ContinueButton()
+        {
+            float width = Mathf.Min(245f, Screen.width - 20f);
+            return new Rect(Screen.width - width - 10f, 48f, width, 32f);
+        }
 
         private static Rect MenuArea()
         {
@@ -303,11 +395,11 @@ namespace ProjectHell
             return new Rect(12f, 12f, width, 0f);
         }
 
-        private static Rect StatsArea()
+        private Rect StatsArea()
         {
             bool narrow = Screen.width < 700;
             float x = narrow ? 12f : MenuArea().xMax + 12f;
-            float y = narrow ? 205f : 12f;
+            float y = narrow ? menu.Bottom(MenuArea()) + 6f : 12f;
             return new Rect(x, y, Mathf.Min(850f, Screen.width - x - 12f), Screen.height - y - 12f);
         }
     }
