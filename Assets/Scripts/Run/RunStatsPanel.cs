@@ -26,25 +26,28 @@ namespace ProjectHell
             {
                 ("Regular combat", "", true),
                 ("Move / aim", "WASD / Mouse", false),
-                ("Forward pattern", "Both hands aim at the reticle", false),
+                ("Forward pattern", "Independent auto aim within forward cones", false),
                 ("Fire left / right hand (hold)", "Right / Left mouse button", false),
                 ("Dash / cycle firing pattern", "Space / F", false),
+                ("Pattern order", "Forward / 15° / 30° / 60° / 180°", false),
                 ("Pause / resume", "Esc or click Pause / Esc", false),
                 ("Swap left / right during loot break", "Q / E near a weapon", false),
                 ("Start next round early", "N during intermission", false),
                 ("Turret mode · Movement and dash disabled", "", true),
                 ("Enter / exit", "T", false),
                 ("Aim active hand (right on entry)", "Mouse", false),
-                ("Lock aim and switch hands", "Middle mouse button", false),
+                ("Swap mouse / WASD hands", "Middle mouse button", false),
+                ("Aim other hand (holds last direction)", "W / A / S / D (cardinal)", false),
                 ("Fire left / right hand (hold)", "Right / Left mouse button", false)
             }));
             pages.Add(("Controller", new List<(string, string, bool)>
             {
                 ("Regular combat", "", true),
                 ("Move / aim", "Left / Right stick", false),
-                ("Forward pattern", "Both hands assist inside the aim lane", false),
+                ("Forward pattern", "Independent auto aim within forward cones", false),
                 ("Fire left / right hand (hold)", "LT / RT", false),
                 ("Dash / cycle firing pattern", "A (South) / B (East)", false),
+                ("Pattern order", "Forward / 15° / 30° / 60° / 180°", false),
                 ("Pause / resume", "Start", false),
                 ("Swap left / right during loot break", "LB / RB near a weapon", false),
                 ("Start next round early", "View / Select during intermission", false),
@@ -61,7 +64,8 @@ namespace ProjectHell
             page = 0;
             scroll = 0f;
             int seconds = Mathf.FloorToInt(conductor.Elapsed);
-            summary = $"Waves {conductor.WavesCleared}/{conductor.MaxWaves}   |   Enemies defeated {conductor.EnemiesDefeated}\n" +
+            summary = conductor.TestingMode ? $"Testing ground | Damage {conductor.TestDamage} | Kills {conductor.TestKills} | Crits {conductor.TestCriticalHits}" :
+                $"Waves {conductor.WavesCleared}/{conductor.MaxWaves}   |   Enemies defeated {conductor.EnemiesDefeated}\n" +
                 $"Team Lv. {conductor.Progression.Level}   |   XP {conductor.Progression.Experience}/{conductor.Progression.NextLevelAt}" +
                 $"   |   {seconds / 60}:{seconds % 60:00}   |   Seed {seed}";
 
@@ -89,6 +93,8 @@ namespace ProjectHell
                     string slot = hand == 0 ? "Left hand" : "Right hand";
                     rows.Add((weapon.DisplayName, slot, true));
                     rows.Add(("Rarity / level", $"{entry.RarityName} / {entry.Level}", false));
+                    rows.Add(("Generated at level", $"{entry.GenerationLevel}", false));
+                    rows.Add(("Roll points spent / granted", $"{entry.Spent} / {entry.Allowance}", false));
                     foreach (StatLine stat in entry.Profile.ReadStats())
                         rows.Add((stat.Label, stat.Value, false));
                     float interval = weapon.Cooldown * player.WeaponCooldownScale;
@@ -99,18 +105,6 @@ namespace ProjectHell
                     if (weapon is IWeaponStats stats)
                         foreach (StatLine stat in stats.ReadStats(player.DamageBonus))
                             rows.Add((stat.Label, stat.Value, false));
-                    if (weapon is IUpgradeableWeapon upgradeable)
-                    {
-                        string prefix = weapon.DisplayName + ": ";
-                        foreach (IUpgrade upgrade in upgradeable.Upgrades)
-                            if (upgrade is RankedUpgrade ranked && ranked.Rank > 0)
-                            {
-                                string label = ranked.Label.StartsWith(prefix, StringComparison.Ordinal)
-                                    ? ranked.Label.Substring(prefix.Length)
-                                    : ranked.Label;
-                                rows.Add((label, $"Rank {ranked.Rank}/{ranked.MaxRank}", false));
-                            }
-                    }
                 }
                 pages.Add((player.name, rows));
             }

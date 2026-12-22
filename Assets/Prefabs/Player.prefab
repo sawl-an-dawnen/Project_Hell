@@ -82,9 +82,10 @@ MonoBehaviour:
   rightWeaponVisual: {fileID: 1123}
   torsoTwistLimit: 90
   armSwingLimit: 90
-  aimAssistPadding: 0.25
-  aimAssistDistance: 8
-  turretAimAssistAngle: 3
+  autoAimDistance: 8
+  autoAimAngle: 8
+  keyboardTurretAutoAimAngle: 45
+  keyboardTurretAutoAimDistance: 12
   bodyTurnSpeed: 720
   armTurnSpeed: 1080
   startingWeapon: {fileID: 1005}
@@ -98,7 +99,8 @@ MonoBehaviour:
   - {fileID: 1010}
   - {fileID: 1011}
   - {fileID: 1012}
-  maxHealth: 7
+  maxHealth: 100
+  postHitInvulnerabilityDuration: 0.7
   moveSpeed: 5
   pickupRange: 3
   moveAcceleration: 26
@@ -133,7 +135,10 @@ MonoBehaviour:
   displayName: Ember Ray
   cooldown: 0.42
   power: 1
-  damage: 1
+  damage: 10
+  critical:
+    chance: 0.1
+    multiplier: 2
   range: 6
   rays: 1
   spread: 12
@@ -141,6 +146,7 @@ MonoBehaviour:
   heldSprite: {fileID: 0}
   fireProfile:
     mode: 0
+    extraRollAllowance: 0
     magazineSize: 8
     reloadSeconds: 1.2
     secondsToOverheat: 2.5
@@ -161,7 +167,10 @@ MonoBehaviour:
   displayName: Burst
   cooldown: 0.72
   power: 2
-  damage: 1
+  damage: 10
+  critical:
+    chance: 0.1
+    multiplier: 2
   range: 3.8
   rays: 3
   spread: 12
@@ -169,6 +178,7 @@ MonoBehaviour:
   heldSprite: {fileID: 0}
   fireProfile:
     mode: 1
+    extraRollAllowance: 0
     magazineSize: 5
     reloadSeconds: 1.2
     secondsToOverheat: 2.5
@@ -189,15 +199,22 @@ MonoBehaviour:
   displayName: Ember Bolt
   cooldown: 0.42
   power: 1
-  damage: 1
+  damage: 10
+  critical:
+    chance: 0.1
+    multiplier: 2
   speed: 12
   range: 12
   color: {r: 1, g: 0.62, b: 0.24, a: 1}
   splitProjectiles: 0
+  projectileCount: 1
+  spread: 10
+  slowMultiplier: 1
   tracerLength: 0
   heldSprite: {fileID: 0}
   fireProfile:
     mode: 1
+    extraRollAllowance: 0
     magazineSize: 8
     reloadSeconds: 1.2
     secondsToOverheat: 2.5
@@ -218,7 +235,10 @@ MonoBehaviour:
   displayName: Lance
   cooldown: 0.9
   power: 2
-  damage: 2
+  damage: 20
+  critical:
+    chance: 0.1
+    multiplier: 2
   range: 9
   rays: 1
   spread: 12
@@ -226,6 +246,7 @@ MonoBehaviour:
   heldSprite: {fileID: 0}
   fireProfile:
     mode: 0
+    extraRollAllowance: 0
     magazineSize: 8
     reloadSeconds: 1.2
     secondsToOverheat: 2.5
@@ -246,15 +267,22 @@ MonoBehaviour:
   displayName: Shatterbolt
   cooldown: 1.15
   power: 3
-  damage: 2
+  damage: 20
+  critical:
+    chance: 0.1
+    multiplier: 2
   speed: 8
   range: 9
   color: {r: 1, g: 0.49, b: 0.28, a: 1}
   splitProjectiles: 6
+  projectileCount: 1
+  spread: 10
+  slowMultiplier: 1
   tracerLength: 0
   heldSprite: {fileID: 0}
   fireProfile:
     mode: 1
+    extraRollAllowance: 0
     magazineSize: 6
     reloadSeconds: 1.2
     secondsToOverheat: 2.5
@@ -276,7 +304,10 @@ MonoBehaviour:
   displayName: Thread Beam
   cooldown: 0.36
   power: 2
-  damage: 1
+  damage: 10
+  critical:
+    chance: 0.1
+    multiplier: 2
   range: 6
   orbitHitRadius: 0.48
   orbitSpeed: 230
@@ -284,6 +315,7 @@ MonoBehaviour:
   heldSprite: {fileID: 0}
   fireProfile:
     mode: 2
+    extraRollAllowance: 0
     magazineSize: 8
     reloadSeconds: 1.2
     secondsToOverheat: 2.5
@@ -304,7 +336,10 @@ MonoBehaviour:
   displayName: Chain Lightning
   cooldown: 0.96
   power: 3
-  damage: 2
+  damage: 20
+  critical:
+    chance: 0.1
+    multiplier: 2
   range: 7
   jumpRadius: 2.8
   jumps: 3
@@ -312,6 +347,7 @@ MonoBehaviour:
   heldSprite: {fileID: 0}
   fireProfile:
     mode: 0
+    extraRollAllowance: 0
     magazineSize: 8
     reloadSeconds: 1.2
     secondsToOverheat: 2.5
@@ -333,7 +369,10 @@ MonoBehaviour:
   displayName: Cinder Aura
   cooldown: 0.62
   power: 2
-  damage: 1
+  damage: 10
+  critical:
+    chance: 0.1
+    multiplier: 2
   range: 1.65
   orbitHitRadius: 0.48
   orbitSpeed: 230
@@ -341,6 +380,7 @@ MonoBehaviour:
   heldSprite: {fileID: 0}
   fireProfile:
     mode: 0
+    extraRollAllowance: 0
     magazineSize: 8
     reloadSeconds: 1.2
     secondsToOverheat: 2.5
@@ -362,7 +402,10 @@ MonoBehaviour:
   displayName: Orbit Ember
   cooldown: 0.16
   power: 2
-  damage: 1
+  damage: 10
+  critical:
+    chance: 0.1
+    multiplier: 2
   range: 1.9
   orbitHitRadius: 0.48
   orbitSpeed: 230
@@ -370,6 +413,7 @@ MonoBehaviour:
   heldSprite: {fileID: 0}
   fireProfile:
     mode: 0
+    extraRollAllowance: 0
     magazineSize: 8
     reloadSeconds: 1.2
     secondsToOverheat: 2.5
@@ -390,7 +434,10 @@ MonoBehaviour:
   displayName: Tracer Round
   cooldown: 0.48
   power: 2
-  damage: 1
+  damage: 10
+  critical:
+    chance: 0.1
+    multiplier: 2
   speed: 22
   range: 15
   tracerLength: 0.95
@@ -398,6 +445,7 @@ MonoBehaviour:
   heldSprite: {fileID: 0}
   fireProfile:
     mode: 0
+    extraRollAllowance: 0
     magazineSize: 8
     reloadSeconds: 1.2
     secondsToOverheat: 2.5

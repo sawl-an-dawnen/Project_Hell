@@ -15,6 +15,7 @@ namespace ProjectHell
             PlayerController target, float turnSpeed)
         {
             this.combat = combat;
+            combat.RegisterOtherProjectile();
             this.heading = heading;
             this.speed = speed;
             remaining = range;
@@ -56,6 +57,15 @@ namespace ProjectHell
         private void FaceHeading()
         {
             transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(heading.y, heading.x) * Mathf.Rad2Deg);
+        }
+
+        private void OnDisable()
+        {
+            if (combat != null)
+            {
+                combat.RemoveOtherProjectile();
+                combat = null;
+            }
         }
     }
 }

@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace ProjectHell
 {
-    public sealed class SustainedWeapon : MonoBehaviour, IUpgradeableWeapon, IRangedWeapon, ISustainedWeapon, IWeaponStats, IWeaponVisual, IWeaponFireProfile
+    public sealed class SustainedWeapon : MonoBehaviour, IRangedWeapon, ISustainedWeapon, IWeaponStats, IWeaponVisual, IWeaponFireProfile
     {
         private enum Effect { Beam, Aura, Orbit }
 
@@ -11,14 +11,14 @@ namespace ProjectHell
         [SerializeField] private string displayName;
         [SerializeField, Min(0.05f)] private float cooldown = 0.5f;
         [SerializeField, Min(1)] private int power = 2;
-        [SerializeField, Min(1)] private int damage = 1;
+        [SerializeField, Min(1)] private int damage = 10;
+        [SerializeField] private CriticalProfile critical = CriticalProfile.Standard;
         [SerializeField, Min(0.1f)] private float range = 5f;
         [SerializeField, Min(0.1f)] private float orbitHitRadius = 0.48f;
         [SerializeField, Min(0f)] private float orbitSpeed = 230f;
         [SerializeField] private Color color = Color.white;
 
         private SpriteRenderer visual;
-        private IUpgrade[] upgrades;
 
         [SerializeField] private Sprite heldSprite;
         [SerializeField] private WeaponFireProfile fireProfile = new WeaponFireProfile();
@@ -29,20 +29,16 @@ namespace ProjectHell
         public int Power => power;
         public float Range => effect == Effect.Orbit ? range + orbitHitRadius : range;
         public bool Passive => effect != Effect.Beam;
-        public IReadOnlyList<IUpgrade> Upgrades => upgrades ??= BuildUpgrades();
-
-        private IUpgrade[] BuildUpgrades()
+        internal void AddRollStats(WeaponRollOptions options)
         {
-            string reach = effect == Effect.Beam ? "range" : effect == Effect.Aura ? "radius" : "orbit distance";
-            var options = new List<IUpgrade>
-            {
-                new RankedUpgrade($"{DisplayName}: damage +1", 3, () => damage++),
-                new RankedUpgrade($"{DisplayName}: {reach} +0.4", 3, () => range += 0.4f),
-                new RankedUpgrade($"{DisplayName}: tick interval -10%", 3, () => cooldown *= 0.9f)
-            };
+            options.Core(() => damage, v => damage = v, () => cooldown, v => cooldown = v, () => critical, v => critical = v);
+            options.Increase(WeaponRollStat.Range, 1, () => range, v => range = v,
+                effect == Effect.Beam ? 1f : 0.4f, effect == Effect.Beam ? 24f : 8f);
             if (effect == Effect.Orbit)
-                options.Add(new RankedUpgrade($"{DisplayName}: orbit speed +30", 3, () => orbitSpeed += 30f));
-            return options.ToArray();
+            {
+                options.Increase(WeaponRollStat.OrbitSpeed, 1, () => orbitSpeed, v => orbitSpeed = v, 30f, 600f);
+                options.Increase(WeaponRollStat.OrbitHitRadius, 2, () => orbitHitRadius, v => orbitHitRadius = v, 0.15f, 2f);
+            }
         }
 
         public void Fire(WeaponContext context)
@@ -51,13 +47,13 @@ namespace ProjectHell
             switch (effect)
             {
                 case Effect.Beam:
-                    context.Combat.ResolveShot(context.Origin, context.Direction, range, hitDamage, out _);
+                    context.Combat.ResolveShot(context.Origin, context.Direction, range, hitDamage, out _, critical: critical);
                     break;
                 case Effect.Aura:
-                    context.Combat.DamageArea(context.PlayerOrigin, range, hitDamage);
+                    context.Combat.DamageArea(context.PlayerOrigin, range, hitDamage, critical);
                     break;
                 case Effect.Orbit:
-                    context.Combat.DamageArea(OrbitPosition(context), orbitHitRadius, hitDamage);
+                    context.Combat.DamageArea(OrbitPosition(context), orbitHitRadius, hitDamage, critical);
                     break;
             }
         }
@@ -98,6 +94,8 @@ namespace ProjectHell
 
         public IEnumerable<StatLine> ReadStats(int playerDamageBonus)
         {
+            yield return new StatLine("Critical chance", $"{critical.Chance:P0}");
+            yield return new StatLine("Critical multiplier", $"{critical.Multiplier:0.##}x");
             yield return new StatLine("Damage per tick", $"{damage + playerDamageBonus}");
             yield return new StatLine("Activation", Passive ? "Passive while equipped" : "Hold fire");
             if (effect == Effect.Orbit)

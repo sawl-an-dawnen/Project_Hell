@@ -29,6 +29,7 @@ namespace ProjectHell
         }
 
         internal void SetOption(int index, string label) => options[index] = label;
+        internal void SetTitle(string heading) => title = heading;
 
         internal static Vector2 ScreenPointer(Mouse mouse)
         {

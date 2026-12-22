@@ -8,11 +8,11 @@ namespace ProjectHell
     {
         internal static readonly (PlayerUpgrade Type, string Label)[] Catalog =
         {
-            (PlayerUpgrade.WeaponDamage, "Weapon damage +1"),
+            (PlayerUpgrade.WeaponDamage, $"Weapon damage +{DamageRules.DamagePerRank}"),
             (PlayerUpgrade.FireRate, "Weapon cooldown -10%"),
             (PlayerUpgrade.Movement, "Move speed +10%"),
             (PlayerUpgrade.DashRecovery, "Dash cooldown -10%"),
-            (PlayerUpgrade.Health, "Max health +1 and heal 1"),
+            (PlayerUpgrade.Health, $"Max health +{DamageRules.HealthPerRank} and heal {DamageRules.HealthPerRank}"),
             (PlayerUpgrade.DashDistance, "Dash distance +10%"),
             (PlayerUpgrade.PickupRange, "Pickup range +1")
         };

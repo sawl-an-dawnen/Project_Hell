@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Profiling;
 
 namespace ProjectHell
 {
@@ -22,7 +23,20 @@ namespace ProjectHell
         private readonly List<Rect> walls = new List<Rect>();
         private readonly List<Vector2> spawnPoints = new List<Vector2>();
         private readonly List<(Rect area, ITerrainHazard hazard)> hazards = new List<(Rect, ITerrainHazard)>();
-        private readonly Dictionary<Vector2Int, Vector2Int[,]> routes = new Dictionary<Vector2Int, Vector2Int[,]>();
+        private const int RouteCapacity = 32;
+        private static readonly ProfilerMarker BuildRouteMarker = new ProfilerMarker("ProjectHell.Navigation.BuildRoute");
+        private static readonly ProfilerMarker WaypointMarker = new ProfilerMarker("ProjectHell.Navigation.NextWaypoint");
+        private readonly Dictionary<Vector2Int, LinkedListNode<RouteEntry>> routes = new Dictionary<Vector2Int, LinkedListNode<RouteEntry>>();
+        private readonly LinkedList<RouteEntry> routeRecency = new LinkedList<RouteEntry>();
+        private readonly Queue<Vector2Int> routeQueue = new Queue<Vector2Int>();
+        private bool[,] routeVisited;
+        private int[] wallRowStarts;
+        private readonly struct RouteEntry
+        {
+            internal readonly Vector2Int Goal;
+            internal readonly Vector2Int[,] Directions;
+            internal RouteEntry(Vector2Int goal, Vector2Int[,] directions) { Goal = goal; Directions = directions; }
+        }
         private Transform layout;
         private ArenaLayout grid;
 
@@ -38,6 +52,13 @@ namespace ProjectHell
             PlaceHazards(new System.Random(unchecked(Seed + 997)));
         }
 
+        internal void GenerateTestingGround()
+        {
+            Seed = 42;
+            BuildLayout(ArenaLayout.TestingGround(), "Testing Ground");
+        }
+
+        internal void GenerateHub() => BuildLayout(ArenaLayout.Hub(), "Hub Floor");
         internal void GenerateHeavenShop() => BuildLayout(ArenaLayout.HeavenShop(), "Heaven Shop");
 
         private void BuildLayout(ArenaLayout nextGrid, string label)
@@ -53,7 +74,10 @@ namespace ProjectHell
             spawnPoints.Clear();
             hazards.Clear();
             routes.Clear();
+            routeRecency.Clear();
             grid = nextGrid;
+            routeVisited = new bool[Width, Height];
+            wallRowStarts = new int[Height + 1];
             BuildTerrain();
         }
 
@@ -63,6 +87,7 @@ namespace ProjectHell
         {
             for (int y = 0; y < Height; y++)
             {
+                wallRowStarts[y] = walls.Count;
                 int x = 0;
                 while (x < Width)
                 {
@@ -88,6 +113,7 @@ namespace ProjectHell
                         SquareVisual.Create(layout, "Island", CellCenter(new Vector2Int(x, y)), Vector2.one,
                             new Color(0.31f, 0.38f, 0.46f), -2);
             }
+            wallRowStarts[Height] = walls.Count;
 
             foreach (ArenaLayout.Room room in grid.Rooms)
             {
@@ -166,19 +192,19 @@ namespace ProjectHell
 
         public Vector2 Move(Vector2 start, Vector2 displacement, float radius)
         {
-            return TerrainCollision.Move(walls, start, displacement, radius, true, out _);
+            return TerrainCollision.Move(walls, start, displacement, radius, true, out _, wallRowStarts, -HalfSize.y);
         }
 
         internal Vector2 MoveDash(Vector2 start, Vector2 displacement, float radius, out bool hitWall)
         {
-            return TerrainCollision.Move(walls, start, displacement, radius, false, out hitWall);
+            return TerrainCollision.Move(walls, start, displacement, radius, false, out hitWall, wallRowStarts, -HalfSize.y);
         }
 
         internal bool TraceTerrain(Vector2 origin, Vector2 direction, float distance, float clearance, out float hitDistance)
         {
             // Cover the seams where adjacent wall rows meet, including for point-sized shots.
             bool blocked = TerrainCollision.Sweep(walls, origin, direction * distance,
-                Mathf.Max(clearance, 0.00001f), out float time, out _, out _);
+                Mathf.Max(clearance, 0.00001f), out float time, out _, out _, wallRowStarts, -HalfSize.y);
             hitDistance = time * distance;
             return blocked;
         }
@@ -237,18 +263,29 @@ namespace ProjectHell
 
         internal Vector2 NextWaypoint(Vector2 origin, Vector2 destination, float radius)
         {
+            using var sample = WaypointMarker.Auto();
             Vector2Int start = WorldCell(origin);
             Vector2Int goal = WorldCell(destination);
             if (start == goal)
                 return CellCenter(start);
 
-            if (!routes.TryGetValue(goal, out Vector2Int[,] route))
+            if (!routes.TryGetValue(goal, out LinkedListNode<RouteEntry> node))
             {
-                if (routes.Count >= 12)
-                    routes.Clear();
-                route = BuildRoute(goal);
-                routes.Add(goal, route);
+                if (routes.Count >= RouteCapacity)
+                {
+                    node = routeRecency.Last;
+                    routeRecency.RemoveLast();
+                    routes.Remove(node.Value.Goal);
+                    node.Value = new RouteEntry(goal, BuildRoute(goal, node.Value.Directions));
+                }
+                else
+                    node = new LinkedListNode<RouteEntry>(new RouteEntry(goal, BuildRoute(goal, new Vector2Int[Width, Height])));
+                routes.Add(goal, node);
             }
+            else
+                routeRecency.Remove(node);
+            routeRecency.AddFirst(node);
+            Vector2Int[,] route = node.Value.Directions;
             Vector2 center = CellCenter(start);
             Vector2 waypoint = center;
             Vector2Int cell = start;
@@ -266,11 +303,14 @@ namespace ProjectHell
             return waypoint;
         }
 
-        private Vector2Int[,] BuildRoute(Vector2Int goal)
+        private Vector2Int[,] BuildRoute(Vector2Int goal, Vector2Int[,] route)
         {
-            var route = new Vector2Int[Width, Height];
-            var visited = new bool[Width, Height];
-            var queue = new Queue<Vector2Int>();
+            using var sample = BuildRouteMarker.Auto();
+            System.Array.Clear(route, 0, route.Length);
+            System.Array.Clear(routeVisited, 0, routeVisited.Length);
+            var visited = routeVisited;
+            var queue = routeQueue;
+            queue.Clear();
             visited[goal.x, goal.y] = true;
             queue.Enqueue(goal);
             while (queue.Count > 0)

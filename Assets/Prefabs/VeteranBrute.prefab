@@ -39,7 +39,8 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   threat: 9
-  maxHealth: 24
+  maxHealth: 240
+  contactDamage: 10
   experience: 8
   speed: 1.23
   radius: 0.44

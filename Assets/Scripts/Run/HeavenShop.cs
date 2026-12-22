@@ -6,7 +6,7 @@ namespace ProjectHell
     {
         private static readonly Vector2 MerchantPosition = new Vector2(0f, 3f);
         private static readonly Vector2 ExitPosition = new Vector2(0f, -4f);
-        private static readonly string[] Names = { "Healing", "Level left", "Level right", "Weapon Lottery" };
+        private static readonly string[] Names = { $"Heal +{DamageRules.ShopHeal} HP", "Level left", "Level right", "Weapon Lottery" };
         private readonly Transform root;
         private readonly LevelConductor conductor;
         private const int FeaturedCount = 3;
@@ -112,7 +112,7 @@ namespace ProjectHell
             Label(camera, MerchantPosition + Vector2.up * 0.75f, "Heaven Merchant");
             Label(camera, ExitPosition, "Next Arena");
             for (int i = 0; i < Names.Length; i++)
-                Label(camera, Stand(i), $"{Names[i]} · {(i == 0 ? "4" : i <= 2 ? "Lv × 5" : conductor.LotteryPrice(rolls).ToString())}");
+                Label(camera, Stand(i), $"{Names[i]} · {(i == 0 ? DamageRules.ShopHealCost.ToString() : i <= 2 ? "Lv × 5" : conductor.LotteryPrice(rolls).ToString())}");
             for (int i = 0; i < featured.Length; i++)
             {
                 WeaponLoadout.Entry offer = featured[i];
@@ -138,7 +138,7 @@ namespace ProjectHell
                     continue;
                 }
                 var entry = stand == 1 || stand == 2 ? player.EquippedEntry(stand - 1) : null;
-                string price = stand == 0 ? "4" : stand == 3 ? conductor.LotteryPrice(rolls).ToString() : entry != null ? $"{entry.Level * 5}" : "Unavailable";
+                string price = stand == 0 ? DamageRules.ShopHealCost.ToString() : stand == 3 ? conductor.LotteryPrice(rolls).ToString() : entry != null ? $"{entry.Level * 5}" : "Unavailable";
                 GUI.Box(new Rect((Screen.width - 296f) * 0.5f, 92f + slot * 29f, 296f, 27f),
                     $"{player.name} · {Names[stand]} · {price} · {(player.UsesKeyboard ? "G" : "A")} to {(stand == 3 ? "roll" : "buy")}");
             }

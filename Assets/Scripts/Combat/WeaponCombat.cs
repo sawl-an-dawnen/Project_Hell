@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Profiling;
 
 namespace ProjectHell
 {
@@ -8,8 +9,37 @@ namespace ProjectHell
     {
         private MapGenerationController map;
         private LevelConductor conductor;
+        private System.Random criticalRandom;
         private readonly List<Projectile> projectiles = new List<Projectile>();
         private readonly List<SlowField> slowFields = new List<SlowField>();
+        private readonly CombatSpatialIndex<EnemyController> enemyIndex = new CombatSpatialIndex<EnemyController>();
+        private readonly CombatSpatialIndex<Projectile> projectileIndex = new CombatSpatialIndex<Projectile>();
+        private readonly List<EnemyController> shotCandidates = new List<EnemyController>();
+        private readonly List<EnemyController> areaCandidates = new List<EnemyController>();
+        private readonly List<Projectile> dodgeCandidates = new List<Projectile>();
+        private float maxEnemyRadius;
+        private float maxProjectileSpeed;
+        private const int RetainedProjectiles = 256;
+        private readonly Stack<Projectile> projectilePool = new Stack<Projectile>();
+        private const int RetainedTraces = 128;
+        private readonly Stack<SpriteRenderer> tracePool = new Stack<SpriteRenderer>();
+        private readonly List<(SpriteRenderer Visual, float Expires)> activeTraces = new List<(SpriteRenderer, float)>();
+        private Transform projectilePoolRoot;
+        private static readonly ProfilerMarker ShotMarker = new ProfilerMarker("ProjectHell.Combat.FindShotTarget");
+        private static readonly ProfilerMarker DodgeMarker = new ProfilerMarker("ProjectHell.Combat.DodgeSearch");
+        private int otherProjectiles;
+        internal int ProjectileCount => projectiles.Count + otherProjectiles;
+        internal int SlowFieldCount => slowFields.Count;
+        internal void RegisterOtherProjectile() => otherProjectiles++;
+        internal void RemoveOtherProjectile() => otherProjectiles--;
+        internal void RegisterEnemy(EnemyController enemy)
+        {
+            maxEnemyRadius = Mathf.Max(maxEnemyRadius, enemy.HitRadius);
+            enemyIndex.Add(enemy);
+        }
+        internal void UnregisterEnemy(EnemyController enemy) => enemyIndex.Remove(enemy);
+        internal void UpdateEnemyPosition(EnemyController enemy) => enemyIndex.Move(enemy);
+        internal void UpdateProjectilePosition(Projectile projectile) => projectileIndex.Move(projectile);
         internal bool Ended => conductor.Ended;
         internal Transform EffectsRoot { get; private set; }
 
@@ -17,14 +47,27 @@ namespace ProjectHell
         {
             map = layout;
             conductor = encounters;
+            criticalRandom = new System.Random(unchecked(map.Seed + 7919));
             EffectsRoot = new GameObject("Arena Combat Effects").transform;
             EffectsRoot.SetParent(transform, false);
+            projectilePoolRoot = new GameObject("Inactive Combat Pool").transform;
+            projectilePoolRoot.SetParent(transform, false);
         }
 
         internal void ClearArenaEffects()
         {
-            foreach (Transform effect in EffectsRoot)
+            for (int i = activeTraces.Count - 1; i >= 0; i--)
+                ReleaseTrace(activeTraces[i].Visual);
+            activeTraces.Clear();
+            // Releasing a projectile reparents it, so iterate backwards.
+            for (int i = EffectsRoot.childCount - 1; i >= 0; i--)
             {
+                Transform effect = EffectsRoot.GetChild(i);
+                if (effect.TryGetComponent(out Projectile projectile))
+                {
+                    ReleaseProjectile(projectile);
+                    continue;
+                }
                 effect.gameObject.SetActive(false);
                 Destroy(effect.gameObject);
             }
@@ -32,27 +75,65 @@ namespace ProjectHell
             slowFields.Clear();
         }
 
-        public void Trace(Vector2 origin, Vector2 direction, float range, int damage, Color color)
+        public void Trace(Vector2 origin, Vector2 direction, float range, int damage, Color color, CriticalProfile critical = default)
         {
             direction.Normalize();
-            ResolveShot(origin, direction, range, damage, out float distance);
+            ResolveShot(origin, direction, range, damage, out float distance, critical: critical);
             DrawTrace(origin, origin + direction * distance, color);
         }
 
         public void LaunchProjectile(Vector2 origin, Vector2 direction, float speed, float range, int damage, Color color,
-            float slowMultiplier = 1f, float tracerLength = 0f, Action<Vector2, Vector2> onBurst = null)
+            float slowMultiplier = 1f, float tracerLength = 0f, Action<Vector2, Vector2> onBurst = null, CriticalProfile critical = default)
         {
             if (Ended || speed <= 0f || range <= 0f || direction.sqrMagnitude <= 0f)
                 return;
 
-            SpriteRenderer visual = SquareVisual.Create(EffectsRoot, "Projectile", origin, new Vector2(0.23f, 0.12f), color, 3);
+            Projectile projectile;
+            SpriteRenderer visual;
+            if (projectilePool.Count > 0)
+            {
+                projectile = projectilePool.Pop();
+                visual = projectile.GetComponent<SpriteRenderer>();
+                visual.transform.SetParent(EffectsRoot, false);
+                visual.transform.localPosition = origin;
+                visual.color = color;
+            }
+            else
+            {
+                visual = SquareVisual.Create(EffectsRoot, "Projectile", origin, new Vector2(0.23f, 0.12f), color, 3);
+                projectile = visual.gameObject.AddComponent<Projectile>();
+            }
             visual.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg);
-            Projectile projectile = visual.gameObject.AddComponent<Projectile>();
-            projectile.Initialize(this, direction.normalized, speed, range, damage, slowMultiplier, tracerLength, onBurst);
+            projectile.Initialize(this, direction.normalized, speed, range, damage, slowMultiplier, tracerLength, onBurst, critical);
             projectiles.Add(projectile);
+            maxProjectileSpeed = Mathf.Max(maxProjectileSpeed, speed);
+            projectileIndex.Add(projectile);
+            projectile.gameObject.SetActive(true);
         }
 
-        internal void RemoveProjectile(Projectile projectile) => projectiles.Remove(projectile);
+        internal void ReleaseProjectile(Projectile projectile)
+        {
+            if (!projectile.gameObject.activeSelf)
+                return;
+            RemoveProjectile(projectile);
+            projectile.ResetForPool();
+            projectile.gameObject.SetActive(false);
+            if (projectilePool.Count < RetainedProjectiles)
+            {
+                projectile.transform.SetParent(projectilePoolRoot, false);
+                projectilePool.Push(projectile);
+            }
+            else
+                Destroy(projectile.gameObject);
+        }
+
+        internal void RemoveProjectile(Projectile projectile)
+        {
+            projectiles.Remove(projectile);
+            projectileIndex.Remove(projectile);
+            if (projectiles.Count == 0)
+                maxProjectileSpeed = 0f;
+        }
 
         internal EnemyController NearestEnemy(Vector2 position)
         {
@@ -69,59 +150,47 @@ namespace ProjectHell
             return closest;
         }
 
-        internal Vector2 FindAimAssistPoint(Vector2 origin, Vector2 heading, Vector2 leftOrigin, Vector2 rightOrigin,
-            float halfWidth, float maxDistance)
+        // Each hand selects independently from its own pivot and intended shot direction.
+        internal Vector2 AutoAim(Vector2 origin, Vector2 heading, float maxAngle, float maxDistance)
         {
-            Vector2 aimPoint = origin + heading * maxDistance;
-            Vector2 lateral = Vector2.Perpendicular(heading);
-            float closestDepth = maxDistance;
-            foreach (EnemyController enemy in conductor.Enemies)
-            {
-                if (!enemy.isActiveAndEnabled)
-                    continue;
-
-                Vector2 target = enemy.HitBounds.center;
-                Vector2 offset = target - origin;
-                float depth = Vector2.Dot(offset, heading);
-                if (depth <= 0f || depth >= closestDepth || Mathf.Abs(Vector2.Dot(offset, lateral)) > halfWidth)
-                    continue;
-                if (!map.CanMoveStraight(leftOrigin, target, 0f) || !map.CanMoveStraight(rightOrigin, target, 0f))
-                    continue;
-
-                closestDepth = depth;
-                aimPoint = target;
-            }
-            return aimPoint;
-        }
-
-        internal Vector2 AssistTurretAim(Vector2 origin, Vector2 heading, float maxAngle, float maxDistance)
-        {
-            float bestAlignment = Mathf.Cos(maxAngle * Mathf.Deg2Rad);
-            float maxDistanceSquared = maxDistance * maxDistance;
+            if (maxAngle <= 0f || maxDistance <= 0f || heading.sqrMagnitude < 0.00000001f)
+                return heading;
+            heading.Normalize();
+            float minimumAlignment = Mathf.Cos(maxAngle * Mathf.Deg2Rad);
+            float bestDistanceSquared = maxDistance * maxDistance;
             Vector2 bestHeading = heading;
-            foreach (EnemyController enemy in conductor.Enemies)
+            bool found = false;
+            Vector2 pad = Vector2.one * (Mathf.Abs(maxDistance) + 0.0001f);
+            var candidates = enemyIndex.Query(origin - pad, origin + pad, areaCandidates, conductor.Enemies);
+            for (int i = 0; i < candidates.Count; i++)
             {
+                EnemyController enemy = candidates[i];
                 if (!enemy.isActiveAndEnabled)
                     continue;
 
                 Vector2 center = enemy.HitBounds.center;
                 Vector2 offset = center - origin;
-                if (offset.sqrMagnitude <= 0.00000001f || offset.sqrMagnitude > maxDistanceSquared)
+                float distanceSquared = offset.sqrMagnitude;
+                if (distanceSquared <= 0.00000001f || distanceSquared > bestDistanceSquared ||
+                    (found && distanceSquared == bestDistanceSquared))
                     continue;
 
                 Vector2 direction = offset.normalized;
                 float alignment = Vector2.Dot(heading, direction);
-                if (alignment <= bestAlignment || !map.CanMoveStraight(origin, center, 0f))
+                if (alignment < minimumAlignment || !map.CanMoveStraight(origin, center, 0f))
                     continue;
 
-                bestAlignment = alignment;
+                bestDistanceSquared = distanceSquared;
                 bestHeading = direction;
+                found = true;
             }
 
-            return Vector2.Lerp(heading, bestHeading, 0.5f).normalized;
+            // Point the arm directly at the nearest visible enemy. The cone bounds the
+            // correction; the player-facing direction is never changed by this query.
+            return bestHeading;
         }
 
-        internal void LaunchSeekingShot(Vector2 origin, float speed, int damage, Color color, float trailLength)
+        internal void LaunchSeekingShot(Vector2 origin, float speed, int damage, Color color, float trailLength, CriticalProfile critical = default)
         {
             EnemyController target = NearestEnemy(origin);
             if (Ended || target == null)
@@ -131,7 +200,7 @@ namespace ProjectHell
             shot.transform.SetParent(EffectsRoot, false);
             shot.transform.position = origin;
             SquareVisual.Create(shot.transform, "Head", Vector2.zero, Vector2.one * 0.17f, color, 3);
-            shot.AddComponent<SeekingProjectile>().Initialize(this, map, target, speed, damage, trailLength, color);
+            shot.AddComponent<SeekingProjectile>().Initialize(this, map, target, speed, damage, trailLength, color, critical);
         }
 
         internal void LaunchEnemyProjectile(Vector2 origin, Vector2 direction, float speed, float range, int damage,
@@ -199,10 +268,15 @@ namespace ProjectHell
 
         internal bool TryGetIncomingProjectile(Vector2 position, float radius, float reactionWindow, out Vector2 away)
         {
+            using var sample = DodgeMarker.Auto();
             away = Vector2.zero;
             float earliest = reactionWindow;
-            foreach (Projectile projectile in projectiles)
+            float reach = maxProjectileSpeed * reactionWindow + radius + 0.18f;
+            var candidates = projectileIndex.Query(position - Vector2.one * reach, position + Vector2.one * reach,
+                dodgeCandidates, projectiles);
+            for (int i = 0; i < candidates.Count; i++)
             {
+                Projectile projectile = candidates[i];
                 if (projectile.Speed <= 0f)
                     continue;
                 Vector2 origin = projectile.transform.position;
@@ -224,14 +298,14 @@ namespace ProjectHell
         }
 
         internal bool ResolveShot(Vector2 origin, Vector2 direction, float range, int damage, out float distance,
-            float slowMultiplier = 1f)
+            float slowMultiplier = 1f, CriticalProfile critical = default)
         {
             EnemyController closest = FindShotTarget(origin, direction, range, out distance, out bool hitWall);
             if (closest != null)
             {
                 if (slowMultiplier < 1f)
                     closest.ApplySlow(slowMultiplier, 0.9f);
-                closest.TakeDamage(damage);
+                DealEnemyDamage(closest, damage, critical);
             }
             return hitWall || closest != null;
         }
@@ -247,11 +321,17 @@ namespace ProjectHell
         internal EnemyController FindShotTarget(Vector2 origin, Vector2 direction, float range, out float distance,
             out bool hitWall)
         {
+            using var sample = ShotMarker.Auto();
             hitWall = map.TraceTerrain(origin, direction, range, 0f, out distance);
             var ray = new Ray(origin, direction);
             EnemyController closest = null;
-            foreach (EnemyController enemy in conductor.Enemies)
+            Vector2 end = origin + (Vector2)ray.direction * distance;
+            Vector2 pad = Vector2.one * (maxEnemyRadius + 0.0001f);
+            var candidates = enemyIndex.Query(Vector2.Min(origin, end) - pad, Vector2.Max(origin, end) + pad,
+                shotCandidates, conductor.Enemies);
+            for (int i = 0; i < candidates.Count; i++)
             {
+                EnemyController enemy = candidates[i];
                 Bounds bounds = enemy.HitBounds;
                 float hit = 0f;
                 if (!bounds.Contains(origin) && !bounds.IntersectRay(ray, out hit))
@@ -265,7 +345,7 @@ namespace ProjectHell
             return closest;
         }
 
-        internal void ChainLightning(Vector2 origin, Vector2 direction, float range, float jumpRadius, int jumps, int damage, Color color)
+        internal void ChainLightning(Vector2 origin, Vector2 direction, float range, float jumpRadius, int jumps, int damage, Color color, CriticalProfile critical = default)
         {
             EnemyController target = FindShotTarget(origin, direction, range, out float distance, out _);
             DrawTrace(origin, origin + direction * distance, color);
@@ -274,14 +354,17 @@ namespace ProjectHell
             {
                 Vector2 position = target.transform.position;
                 hit.Add(target);
-                target.TakeDamage(damage);
+                DealEnemyDamage(target, damage, critical);
                 if (jump >= jumps)
                     break;
 
                 target = null;
                 float closest = jumpRadius * jumpRadius;
-                foreach (EnemyController enemy in conductor.Enemies)
+                Vector2 pad = Vector2.one * (Mathf.Abs(jumpRadius) + 0.0001f);
+                var candidates = enemyIndex.Query(position - pad, position + pad, areaCandidates, conductor.Enemies);
+                for (int i = 0; i < candidates.Count; i++)
                 {
+                    EnemyController enemy = candidates[i];
                     Vector2 candidate = enemy.transform.position;
                     float squared = (candidate - position).sqrMagnitude;
                     if (hit.Contains(enemy) || squared > closest || !map.CanMoveStraight(position, candidate, 0f))
@@ -294,16 +377,26 @@ namespace ProjectHell
             }
         }
 
-        internal void DamageArea(Vector2 center, float radius, int damage)
+        internal void DamageArea(Vector2 center, float radius, int damage, CriticalProfile critical = default)
         {
-            for (int i = conductor.Enemies.Count - 1; i >= 0; i--)
+            Vector2 pad = Vector2.one * (Mathf.Abs(radius) + maxEnemyRadius + 0.0001f);
+            var candidates = enemyIndex.Query(center - pad, center + pad, areaCandidates, conductor.Enemies);
+            for (int i = candidates.Count - 1; i >= 0; i--)
             {
-                EnemyController enemy = conductor.Enemies[i];
+                EnemyController enemy = candidates[i];
                 Vector2 position = enemy.transform.position;
                 if ((center - (Vector2)enemy.HitBounds.ClosestPoint(center)).sqrMagnitude <= radius * radius &&
                     map.CanMoveStraight(center, position, 0f))
-                    enemy.TakeDamage(damage);
+                    DealEnemyDamage(enemy, damage, critical);
             }
+        }
+
+        internal void DealEnemyDamage(EnemyController enemy, int damage, CriticalProfile critical)
+        {
+            if (enemy == null || enemy.Health <= 0 || damage <= 0) return;
+            double roll = critical.Chance > 0f ? criticalRandom.NextDouble() : 1d;
+            int resolved = critical.Resolve(damage, roll, out bool wasCritical);
+            enemy.TakeDamage(resolved, wasCritical);
         }
 
         internal Vector2 ClearOrbitPosition(Vector2 center, Vector2 direction, float radius)
@@ -314,9 +407,41 @@ namespace ProjectHell
 
         private void DrawTrace(Vector2 start, Vector2 end, Color color)
         {
-            SpriteRenderer tracer = SquareVisual.Create(EffectsRoot, "Shot", Vector2.zero, Vector2.one, color, 3);
+            SpriteRenderer tracer;
+            if (tracePool.Count > 0)
+            {
+                tracer = tracePool.Pop();
+                tracer.transform.SetParent(EffectsRoot, false);
+                tracer.color = color;
+                tracer.gameObject.SetActive(true);
+            }
+            else
+                tracer = SquareVisual.Create(EffectsRoot, "Shot", Vector2.zero, Vector2.one, color, 3);
             SetLine(tracer, start, end, 0.055f);
-            Destroy(tracer.gameObject, 0.075f);
+            activeTraces.Add((tracer, Time.time + 0.075f));
+        }
+
+        private void LateUpdate()
+        {
+            for (int i = activeTraces.Count - 1; i >= 0; i--)
+            {
+                if (Time.time < activeTraces[i].Expires)
+                    continue;
+                ReleaseTrace(activeTraces[i].Visual);
+                activeTraces.RemoveAt(i);
+            }
+        }
+
+        private void ReleaseTrace(SpriteRenderer tracer)
+        {
+            tracer.gameObject.SetActive(false);
+            if (tracePool.Count < RetainedTraces)
+            {
+                tracer.transform.SetParent(projectilePoolRoot, false);
+                tracePool.Push(tracer);
+            }
+            else
+                Destroy(tracer.gameObject);
         }
 
         internal static void SetLine(SpriteRenderer line, Vector2 start, Vector2 end, float width)

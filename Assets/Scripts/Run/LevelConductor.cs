@@ -16,7 +16,9 @@ namespace ProjectHell
         [SerializeField, Min(0.25f)] private float spawnInterval = 2f;
         [SerializeField, Min(0f)] private float intermission = 60f;
         [SerializeField, Min(1)] private int roundsPerArena = 10;
-        [SerializeField] private WeaponRarityWeights weaponRarityWeights = new WeaponRarityWeights();
+        [SerializeField, HideInInspector] private WeaponRarityWeights weaponRarityWeights = new WeaponRarityWeights();
+        [SerializeField, HideInInspector] private WeaponGenerationSettings weaponGenerationSettings = new WeaponGenerationSettings();
+        [SerializeField] private WeaponGenerationConfig weaponGenerationConfig;
         [SerializeField, Min(0)] private int weaponLotteryCost = 12;
         [SerializeField, Min(0)] private int lotteryPriceIncrease = 4;
         [SerializeField, Min(0)] private int featuredWeaponBaseCost = 18;
@@ -69,11 +71,22 @@ namespace ProjectHell
         public IReadOnlyList<EnemyController> Enemies => enemies;
         internal IReadOnlyList<PlayerController> Players => players;
         public int TeamLevel => progression.Level;
+        internal WeaponGenerationSettings GenerationSettings => weaponGenerationConfig != null
+            ? weaponGenerationConfig.Settings : weaponGenerationSettings ??= new WeaponGenerationSettings();
         public int ThreatThreshold => startingThreatTier + Mathf.Max(0, wave - 1) / Mathf.Max(1, wavesPerThreatTier);
         public bool Ended => ended;
         internal bool Paused { get; set; }
+        internal bool TestingMode { get; private set; }
+        internal int TestWeaponLevel { get; private set; } = 1;
+        internal bool TestInvulnerable { get; set; }
+        internal long TestDamage { get; private set; }
+        internal int TestKills { get; private set; }
+        internal int TestCriticalHits { get; private set; }
         internal TeamProgression Progression => progression;
         internal int WavesCleared { get; private set; }
+        internal int CurrentWave => wave;
+        internal int DroppedWeaponCount => droppedWeapons.Count;
+        internal bool WaveInProgress => threatBudget != null;
         internal bool BetweenWaves => !ended && threatBudget == null && wave > 0;
         private bool SectionCleared => BetweenWaves && wave < maxWaves && wave > sectionStartRound &&
             (wave - sectionStartRound >= Mathf.Max(1, roundsPerArena) || IsBossWave(wave));
@@ -114,9 +127,138 @@ namespace ProjectHell
             players = roster;
             pickups = experiencePickups;
             combat = weapons;
-            bonus = new BonusObjectives(transform, map, players, enemies, progression);
+            bonus = new BonusObjectives(transform, map, players, enemies, progression, RewardObjectiveWeapon);
             random = new System.Random(unchecked(map.Seed + 431));
             lootRandom = new System.Random(unchecked(map.Seed + 577));
+        }
+
+        internal void InitializeTesting(MapGenerationController layout, IReadOnlyList<PlayerController> roster, WeaponCombat weapons)
+        {
+            TestingMode = true;
+            map = layout;
+            players = roster;
+            combat = weapons;
+        }
+
+        internal IEnumerable<EnemyController> TestingCatalog()
+        {
+            var seen = new HashSet<EnemyController>();
+            if (enemyPrefabs != null)
+                foreach (var prefab in enemyPrefabs)
+                    if (prefab != null && seen.Add(prefab)) yield return prefab;
+            if (bossPrefab != null && seen.Add(bossPrefab)) yield return bossPrefab;
+        }
+
+        internal void SetTestWeaponLevel(int level)
+        {
+            if (TestingMode) TestWeaponLevel = Mathf.Clamp(level, 1, 1000);
+        }
+
+        internal WeaponLoadout.Entry SpawnTestWeapon(PlayerController player, string weaponName, WeaponRarity? rarity, System.Random random)
+        {
+            if (!TestingMode || player == null) return null;
+            bool inRoster = false;
+            foreach (var member in players)
+                if (member == player) { inRoster = true; break; }
+            if (!inRoster) return null;
+            var points = map.ObjectivePoints(player.transform.position);
+            int index = points.FindIndex(point =>
+            {
+                foreach (var member in players)
+                    if (((Vector2)member.transform.position - point).sqrMagnitude < 4f) return false;
+                foreach (var enemy in enemies)
+                    if (((Vector2)enemy.transform.position - point).sqrMagnitude < 2.25f) return false;
+                return true;
+            });
+            if (index < 0) return null;
+            var entry = player.CreateTestWeapon(weaponName, gameObject, rarity ?? RollRarity(random), random);
+            if (entry == null) return null;
+            // Only replace stock after a valid new weapon has been created.
+            // Equipped entries are not part of droppedWeapons, including the other player's.
+            ClearTestWeapons();
+            LeaveWeapon(entry, points[index]);
+            return entry;
+        }
+
+        internal void ClearTestWeapons()
+        {
+            if (!TestingMode) return;
+            for (int i = droppedWeapons.Count - 1; i >= 0; i--)
+                ExpireDroppedWeapon(i);
+        }
+
+        internal IEnumerable<(WeaponLoadout.Entry Entry, Vector2 Position)> TestGroundWeapons()
+        {
+            if (!TestingMode) yield break;
+            foreach (var drop in droppedWeapons) yield return (drop.Entry, (Vector2)drop.Marker.transform.position);
+        }
+
+        internal int SpawnTestEnemies(EnemyController prefab, Vector2 origin, bool stationary, int count)
+        {
+            if (!TestingMode || prefab == null) return 0;
+            var points = map.ObjectivePoints(origin);
+            Vector2 desired = origin + Vector2.up * 4f;
+            points.Sort((a, b) => (a - desired).sqrMagnitude.CompareTo((b - desired).sqrMagnitude));
+            int spawned = 0;
+            foreach (Vector2 point in points)
+            {
+                if (spawned >= count || enemies.Count >= 128) break;
+                bool clear = true;
+                foreach (var player in players)
+                    if (((Vector2)player.transform.position - point).sqrMagnitude < 6.25f) { clear = false; break; }
+                if (!clear) continue;
+                foreach (var enemy in enemies)
+                    if (((Vector2)enemy.transform.position - point).sqrMagnitude < 1.44f) { clear = false; break; }
+                if (!clear) continue;
+
+                var instance = Instantiate(prefab, point, Quaternion.identity, transform);
+                instance.Initialize(map, players, combat);
+                instance.SetStationaryTestTarget(stationary);
+                instance.TestDamageApplied += RecordTestDamage;
+                instance.Defeated += OnTestDefeated;
+                enemies.Add(instance);
+                combat.RegisterEnemy(instance);
+                spawned++;
+            }
+            return spawned;
+        }
+
+        private void RecordTestDamage(int amount, bool critical)
+        {
+            TestDamage += amount;
+            if (critical) TestCriticalHits++;
+        }
+
+        private void OnTestDefeated(EnemyController enemy)
+        {
+            enemy.Defeated -= OnTestDefeated;
+            enemy.TestDamageApplied -= RecordTestDamage;
+            enemies.Remove(enemy);
+            combat.UnregisterEnemy(enemy);
+            TestKills++;
+        }
+
+        internal void ClearTestEnemies()
+        {
+            if (!TestingMode) return;
+            for (int i = enemies.Count - 1; i >= 0; i--)
+            {
+                var enemy = enemies[i];
+                enemy.Defeated -= OnTestDefeated;
+                enemy.TestDamageApplied -= RecordTestDamage;
+                combat.UnregisterEnemy(enemy);
+                enemy.gameObject.SetActive(false);
+                Destroy(enemy.gameObject);
+            }
+            enemies.Clear();
+        }
+
+        internal void ResetTestMeasurements()
+        {
+            if (!TestingMode) return;
+            TestDamage = 0;
+            TestKills = 0;
+            TestCriticalHits = 0;
         }
 
         internal bool UpdatePortals()
@@ -255,7 +397,7 @@ namespace ProjectHell
 
         internal bool PickUpWeapon(PlayerController player, int hand)
         {
-            if (!BetweenWaves || Paused || !player.CanFight)
+            if ((!TestingMode && !BetweenWaves) || Paused || !player.CanFight || hand < 0 || hand > 1)
                 return false;
 
             int nearest = FindNearbyWeapon(player);
@@ -289,7 +431,7 @@ namespace ProjectHell
 
         internal void DrawWeaponComparisons(Camera camera, RunHud hud)
         {
-            if (!BetweenWaves || Paused || Event.current.type != EventType.Repaint)
+            if ((!TestingMode && !BetweenWaves) || Paused || Event.current.type != EventType.Repaint)
                 return;
 
             int previousDrop = -1;
@@ -309,20 +451,30 @@ namespace ProjectHell
 
         private void RemoveDroppedWeapon(int index)
         {
-            Destroy(droppedWeapons[index].Marker.gameObject);
+            var marker = droppedWeapons[index].Marker.gameObject;
+            marker.SetActive(false);
+            DestroyDropObject(marker);
             droppedWeapons.RemoveAt(index);
         }
 
         private void ExpireDroppedWeapon(int index)
         {
             if (droppedWeapons[index].Entry.Weapon is MonoBehaviour weapon)
-                Destroy(weapon);
+                DestroyDropObject(weapon);
             RemoveDroppedWeapon(index);
+        }
+
+        private void DestroyDropObject(Object value)
+        {
+#if UNITY_EDITOR
+            if (TestingMode && !Application.isPlaying) { DestroyImmediate(value); return; }
+#endif
+            Destroy(value);
         }
 
         private void Update()
         {
-            if (ended || Paused)
+            if (TestingMode || ended || Paused)
                 return;
 
             int living = 0;
@@ -388,8 +540,8 @@ namespace ProjectHell
         internal bool BuyWeaponLevel(PlayerController player, int hand)
         {
             WeaponLoadout.Entry entry = player.EquippedEntry(hand);
-            int cost = entry == null ? 0 : entry.Level * 5;
-            if (entry == null || player.Money < cost || !entry.Improve(lootRandom))
+            int cost = entry == null ? 0 : PriceWithIncrease(0, 5, entry.Level);
+            if (entry == null || player.Money < cost || !entry.Improve(lootRandom, GenerationSettings))
                 return false;
             player.AddMoney(-cost);
             return true;
@@ -409,7 +561,23 @@ namespace ProjectHell
         }
 
         private WeaponLoadout.Entry RollWeapon(PlayerController player) =>
-            player.RollWeapon(lootRandom, gameObject, weaponRarityWeights.Roll(lootRandom));
+            player.RollWeapon(lootRandom, gameObject, RollRarity(lootRandom), TeamLevel, GenerationSettings);
+
+        internal WeaponRarity RollRarity(System.Random random) => (weaponGenerationConfig != null
+            ? weaponGenerationConfig.Rarities : weaponRarityWeights ??= new WeaponRarityWeights()).Roll(random);
+
+        private bool RewardObjectiveWeapon()
+        {
+            foreach (PlayerController player in players)
+            {
+                if (!player.CanFight) continue;
+                WeaponLoadout.Entry reward = RollWeapon(player);
+                if (reward == null) return false;
+                LeaveWeapon(reward, player.transform.position);
+                return true;
+            }
+            return false;
+        }
 
         internal WeaponLoadout.Entry[] RollFeaturedStock(int count)
         {
@@ -428,22 +596,18 @@ namespace ProjectHell
                     bestRarity = Mathf.Max(bestRarity, (int)entry.Rarity);
                 }
             }
-            int targetLevel = bestLevel + Mathf.Max(0, featuredLevelBonus);
+            int targetLevel = Mathf.Max(TeamLevel, PriceWithIncrease(bestLevel, 1, Mathf.Max(0, featuredLevelBonus)));
             int minimumRarity = Mathf.Clamp(Mathf.Max((int)featuredMinimumRarity, bestRarity + featuredRarityBonus),
                 (int)WeaponRarity.Common, (int)WeaponRarity.Unique);
             var stock = new WeaponLoadout.Entry[count];
             var names = new HashSet<string>();
             for (int i = 0; i < count; i++)
             {
-                WeaponRarity rarity = (WeaponRarity)Mathf.Max(minimumRarity, (int)weaponRarityWeights.Roll(lootRandom));
-                WeaponLoadout.Entry offer = players[0].RollWeapon(lootRandom, gameObject, rarity, names);
+                WeaponRarity rarity = (WeaponRarity)Mathf.Max(minimumRarity, (int)RollRarity(lootRandom));
+                WeaponLoadout.Entry offer = players[0].RollWeapon(lootRandom, gameObject, rarity, targetLevel, GenerationSettings, names);
                 if (offer == null)
                     continue;
                 names.Add(offer.Weapon.DisplayName);
-                while (offer.Level < targetLevel && offer.Improve(lootRandom))
-                {
-                    // Each level applies one compatible upgrade up to the weapon's stat caps.
-                }
                 stock[i] = offer;
             }
             return stock;
@@ -599,6 +763,7 @@ namespace ProjectHell
             instance.Initialize(map, players, combat);
             instance.Defeated += OnDefeated;
             enemies.Add(instance);
+            combat.RegisterEnemy(instance);
             if (prefab == bossPrefab)
             {
                 activeBoss = instance;
@@ -613,6 +778,7 @@ namespace ProjectHell
         {
             enemy.Defeated -= OnDefeated;
             enemies.Remove(enemy);
+            combat.UnregisterEnemy(enemy);
             EnemiesDefeated++;
             if (enemy == activeBoss)
                 activeBoss = null;

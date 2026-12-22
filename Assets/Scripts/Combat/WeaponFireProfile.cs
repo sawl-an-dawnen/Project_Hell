@@ -14,6 +14,7 @@ namespace ProjectHell
     {
         public enum Kind { Cooldown, Magazine, Overheat }
         [SerializeField] private Kind mode;
+        [SerializeField, Min(0)] private int extraRollAllowance;
         [SerializeField, Min(1)] private int magazineSize = 8;
         [SerializeField, Min(0.05f)] private float reloadSeconds = 1.2f;
         [SerializeField, Min(0.05f)] private float secondsToOverheat = 2.5f;
@@ -21,11 +22,27 @@ namespace ProjectHell
         [SerializeField, Min(0.05f)] private float passiveCoolingSeconds = 1.25f;
 
         internal Kind Mode => mode;
+        internal int ExtraRollAllowance => Mathf.Max(0, extraRollAllowance);
         internal int MagazineSize => Mathf.Max(1, magazineSize);
         internal float ReloadSeconds => Mathf.Max(0.05f, reloadSeconds);
         internal float SecondsToOverheat => Mathf.Max(0.05f, secondsToOverheat);
         internal float OverheatLockout => Mathf.Max(0.05f, overheatLockout);
         internal float PassiveCoolingSeconds => Mathf.Max(0.05f, passiveCoolingSeconds);
+
+        internal void AddRollStats(WeaponRollOptions options)
+        {
+            if (Mode == Kind.Magazine)
+            {
+                options.Int(WeaponRollStat.Magazine, 2, () => magazineSize, v => magazineSize = v, 2, 60);
+                options.Reduce(WeaponRollStat.Reload, 2, () => reloadSeconds, v => reloadSeconds = v, 0.9f, 0.2f);
+            }
+            else if (Mode == Kind.Overheat)
+            {
+                options.Increase(WeaponRollStat.HeatCapacity, 2, () => secondsToOverheat, v => secondsToOverheat = v, 0.5f, 12f);
+                options.Reduce(WeaponRollStat.HeatRecovery, 2, () => overheatLockout, v => overheatLockout = v, 0.9f, 0.2f);
+                options.Reduce(WeaponRollStat.Cooling, 2, () => passiveCoolingSeconds, v => passiveCoolingSeconds = v, 0.9f, 0.2f);
+            }
+        }
 
         internal IEnumerable<StatLine> ReadStats()
         {

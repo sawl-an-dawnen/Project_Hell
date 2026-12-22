@@ -44,6 +44,20 @@ namespace ProjectHell
         public bool IsCorridor(int x, int y) => corridor[x, y];
         public bool IsIsland(int x, int y) => islands[x, y];
 
+        public static ArenaLayout TestingGround()
+        {
+            var layout = new ArenaLayout(41, 29);
+            layout.AddRoom(new Room(1, 1, 39, 27, 1, 1));
+            return layout;
+        }
+
+        public static ArenaLayout Hub()
+        {
+            var layout = new ArenaLayout(23, 15);
+            layout.AddRoom(new Room(1, 1, 21, 13, 1, 1));
+            return layout;
+        }
+
         public static ArenaLayout HeavenShop()
         {
             var layout = new ArenaLayout(17, 13);

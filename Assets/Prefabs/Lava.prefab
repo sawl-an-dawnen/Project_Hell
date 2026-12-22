@@ -40,6 +40,6 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   sizeInCells: {x: 2, y: 2}
   floorColor: {r: 0.73, g: 0.22, b: 0.12, a: 1}
-  damage: 1
+  damage: 10
   speedMultiplier: 1
   pushVelocity: {x: 0, y: 0}

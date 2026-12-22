@@ -15,17 +15,20 @@ namespace ProjectHell
         private static readonly Color ExperienceColor = new Color(0.43f, 0.78f, 1f);
         private GUIStyle heading;
         private GUIStyle caption;
+        private GUIStyle comparisonDetails;
 
         internal void DrawWeaponComparison(PlayerController player, WeaponLoadout.Entry ground, Vector3 screen,
             bool secondPlayerOnSameDrop, string purchasePrompt = null)
         {
+            heading ??= MakeLabel(17, FontStyle.Bold, Text);
+            caption ??= MakeLabel(12, FontStyle.Normal, Secondary);
             float width = Mathf.Min(670f, Screen.width - 20f);
             float columnWidth = (width - 12f) / 3f;
             string left = WeaponDetails(player.EquippedEntry(0), player);
             string middle = WeaponDetails(ground, player);
             string right = WeaponDetails(player.EquippedEntry(1), player);
             float rowWidth = columnWidth - 16f;
-            var details = new GUIStyle(caption) { wordWrap = true };
+            var details = comparisonDetails ??= new GUIStyle(caption) { wordWrap = true };
             float height = 44f + Mathf.Max(details.CalcHeight(new GUIContent(left), rowWidth),
                 details.CalcHeight(new GUIContent(middle), rowWidth), details.CalcHeight(new GUIContent(right), rowWidth));
             float x = Mathf.Clamp(screen.x - width * 0.5f, 10f, Screen.width - width - 10f);
@@ -59,6 +62,7 @@ namespace ProjectHell
             var text = new System.Text.StringBuilder().AppendLine(weapon.DisplayName)
                 .AppendLine($"{entry.RarityName} · Level {entry.Level}")
                 .AppendLine($"Fire interval: {weapon.Cooldown * player.WeaponCooldownScale:0.##} s");
+            text.AppendLine($"Roll points: {entry.Spent}/{entry.Allowance}");
             if (weapon is IRangedWeapon ranged)
                 text.AppendLine($"{(weapon is SeekingWeapon ? "Camera range" : "Range")}: {ranged.Range:0.##}");
             foreach (StatLine stat in entry.Profile.ReadStats())

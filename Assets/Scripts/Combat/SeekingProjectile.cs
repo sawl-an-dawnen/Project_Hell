@@ -13,19 +13,31 @@ namespace ProjectHell
         private float trailLength;
         private float distanceTraveled;
         private int damage;
+        private CriticalProfile critical;
 
         internal void Initialize(WeaponCombat owner, MapGenerationController arena, EnemyController enemy,
-            float travelSpeed, int hitDamage, float length, Color color)
+            float travelSpeed, int hitDamage, float length, Color color, CriticalProfile criticalProfile = default)
         {
             combat = owner;
+            combat.RegisterOtherProjectile();
             map = arena;
             target = enemy;
             speed = travelSpeed;
             damage = hitDamage;
+            critical = criticalProfile;
             trailLength = length;
             color.a *= 0.65f;
             trail = SquareVisual.Create(transform, "Seeking Trail", Vector2.zero, Vector2.one, color, 2);
             trail.enabled = false;
+        }
+
+        private void OnDisable()
+        {
+            if (combat != null)
+            {
+                combat.RemoveOtherProjectile();
+                combat = null;
+            }
         }
 
         private void Update()
@@ -61,7 +73,7 @@ namespace ProjectHell
             if (hitbox.Contains(origin) ||
                 (length > 0f && hitbox.IntersectRay(new Ray(origin, direction), out float hit) && hit <= length))
             {
-                target.TakeDamage(damage);
+                combat.DealEnemyDamage(target, damage, critical);
                 Destroy(gameObject);
                 return;
             }

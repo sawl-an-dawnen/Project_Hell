@@ -428,6 +428,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1afc657f9da040bcb87ca60850add910, type: 3}
   m_Name:
   m_EditorClassIdentifier:
+  weaponGenerationConfig: {fileID: 11400000, guid: 3b067ecaeb5649179d585b6b51a4e608, type: 2}
   enemyPrefabs:
   - {fileID: 1002, guid: 88179d23ac91473483f712e2b0c56498, type: 3}
   - {fileID: 1002, guid: bb4db2381c5e44f28259103ac51ad464, type: 3}

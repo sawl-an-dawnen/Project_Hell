@@ -12,7 +12,7 @@ namespace ProjectHell
         [SerializeField, Min(0.1f)] private float chargeDistance = 5.6f;
         [SerializeField, Min(0.1f)] private float chargeSpeed = 12f;
         [SerializeField, Min(0.1f)] private float recoveryDuration = 0.55f;
-        [SerializeField, Min(1)] private int damage = 1;
+        [SerializeField, Min(1)] private int damage = 10;
 
         private readonly HashSet<PlayerController> chargedPlayers = new HashSet<PlayerController>();
         private Phase phase;

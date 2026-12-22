@@ -66,5 +66,11 @@ namespace ProjectHell
         }
 
         internal void Reset() => initialized = false;
+
+        internal void Show()
+        {
+            foreach (SpriteRenderer segment in segments) segment.enabled = true;
+            Reset();
+        }
     }
 }

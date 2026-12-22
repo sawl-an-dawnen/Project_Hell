@@ -10,11 +10,6 @@ namespace ProjectHell
         void Fire(WeaponContext context);
     }
 
-    public interface IUpgradeableWeapon : IWeapon
-    {
-        System.Collections.Generic.IReadOnlyList<IUpgrade> Upgrades { get; }
-    }
-
     public interface IWeaponVisual
     {
         Sprite HeldSprite { get; }

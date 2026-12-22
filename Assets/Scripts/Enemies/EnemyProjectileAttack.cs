@@ -13,7 +13,7 @@ namespace ProjectHell
         [SerializeField, Min(0.1f)] private float shotCooldown = 2.4f;
         [SerializeField, Min(0.1f)] private float projectileSpeed = 4.3f;
         [SerializeField, Min(0.1f)] private float projectileRange = 10f;
-        [SerializeField, Min(0)] private int damage = 1;
+        [SerializeField, Min(0)] private int damage = 10;
         [SerializeField, Min(0f)] private float maxLeadTime = 1.25f;
         [SerializeField, Min(0f)] private float homingTurnSpeed = 55f;
         [SerializeField, Min(0.1f)] private float slowRadius = 1.6f;

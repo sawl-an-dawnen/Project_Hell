@@ -17,6 +17,7 @@ namespace ProjectHell
         private readonly IReadOnlyList<PlayerController> players;
         private readonly IReadOnlyList<EnemyController> enemies;
         private readonly TeamProgression progression;
+        private readonly System.Func<bool> rewardWeapon;
         private readonly List<SpriteRenderer> crystals = new List<SpriteRenderer>();
         private SpriteRenderer runner;
         private List<Vector2> runnerPoints;
@@ -32,13 +33,14 @@ namespace ProjectHell
         private Kind kind;
 
         public BonusObjectives(Transform parent, MapGenerationController map, IReadOnlyList<PlayerController> players,
-            IReadOnlyList<EnemyController> enemies, TeamProgression progression)
+            IReadOnlyList<EnemyController> enemies, TeamProgression progression, System.Func<bool> rewardWeapon = null)
         {
             this.parent = parent;
             this.map = map;
             this.players = players;
             this.enemies = enemies;
             this.progression = progression;
+            this.rewardWeapon = rewardWeapon;
         }
 
         public string Status { get; private set; } = "";
@@ -275,9 +277,13 @@ namespace ProjectHell
             kind = Kind.None;
             Target = null;
             nextObjective = now + 8f;
+            bool weaponGranted = false;
             if (success)
+            {
                 progression.AwardExperience(reward);
-            Status = success ? $"Objective complete  |  +{reward} XP" : "Bonus objective expired";
+                weaponGranted = rewardWeapon?.Invoke() == true;
+            }
+            Status = success ? $"Objective complete  |  +{reward} XP" + (weaponGranted ? " + weapon" : "") : "Bonus objective expired";
         }
 
         private static void Hide(SpriteRenderer visual)

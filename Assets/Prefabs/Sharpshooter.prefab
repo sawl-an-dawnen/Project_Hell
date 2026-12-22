@@ -40,7 +40,8 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   threat: 4
-  maxHealth: 6
+  maxHealth: 60
+  contactDamage: 10
   experience: 5
   speed: 1.82
   radius: 0.29
@@ -64,7 +65,7 @@ MonoBehaviour:
   shotCooldown: 2.25
   projectileSpeed: 8.5
   projectileRange: 12
-  damage: 1
+  damage: 10
   maxLeadTime: 1.25
   homingTurnSpeed: 55
   slowRadius: 1.6

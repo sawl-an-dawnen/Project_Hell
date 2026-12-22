@@ -279,4 +279,3 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ce268ac8e1d84508847f0d68d2ecbc00, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  playerPrefab: {fileID: 1002, guid: 9d5c491699c948f6b18a4dd788f37278, type: 3}

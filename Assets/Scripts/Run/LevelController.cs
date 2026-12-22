@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Unity.Profiling;
 
 namespace ProjectHell
 {
@@ -40,6 +41,15 @@ namespace ProjectHell
         private int menuClosedFrame = -1;
         private float manualPauseStarted;
         private float resumeAt = -1f;
+        private bool showPerformance;
+        private PerformanceCapture performanceCapture;
+        private float performanceSeconds;
+        private int performanceFrames;
+        private float worstFrame;
+        private string performanceText = "Collecting frame samples...";
+        private int hudTextFrame = -1;
+        private string hudStatus, hudObjective, hudBoss;
+        private static readonly ProfilerMarker HudMarker = new ProfilerMarker("ProjectHell.HUD.OnGUI");
 
         private void Awake()
         {
@@ -64,6 +74,8 @@ namespace ProjectHell
 
         private void Update()
         {
+            UpdatePerformanceCapture();
+            UpdatePerformanceOverlay();
             if (menuMode != MenuMode.Playing)
             {
                 UpdateMenu();
@@ -73,7 +85,7 @@ namespace ProjectHell
             if (conductor.Ended)
             {
                 menuMode = MenuMode.Results;
-                menu.Show(conductor.Result, "Restart", "Start menu");
+                menu.Show(conductor.Result, "Restart", "Return to hub");
                 PauseRun();
                 stats.Capture(players, conductor, map.Seed);
                 return;
@@ -84,7 +96,7 @@ namespace ProjectHell
                 menuMode = MenuMode.Paused;
                 manualPauseStarted = Time.unscaledTime;
                 showingControls = false;
-                menu.Show("Paused", "Resume", "Controls", "Settings", "Restart", "Start menu");
+                menu.Show("Paused", "Resume", "Controls", "Settings", "Restart", "Return to hub");
                 controls.CaptureControls();
                 PauseRun();
                 stats.Capture(players, conductor, map.Seed);
@@ -235,13 +247,13 @@ namespace ProjectHell
                     else if (choice == 3)
                         Restart();
                     else
-                        RunSceneLoader.Load(RunSceneLoader.StartScene);
+                        ReturnToHub();
                     break;
                 case MenuMode.Results:
                     if (choice == 0)
                         Restart();
                     else
-                        RunSceneLoader.Load(RunSceneLoader.StartScene);
+                        ReturnToHub();
                     break;
             }
         }
@@ -254,6 +266,15 @@ namespace ProjectHell
                 resumeAt += Time.unscaledTime - manualPauseStarted;
             menuMode = MenuMode.Playing;
             menuClosedFrame = Time.frameCount;
+        }
+
+        private void ReturnToHub()
+        {
+            var selections = new RunSetup.Player[players.Count];
+            for (int slot = 0; slot < players.Count; slot++)
+                selections[slot] = new RunSetup.Player(players[slot].AssignedGamepad, players[slot].StartingWeaponName);
+            ResumeRun();
+            RunSceneLoader.Load(RunSceneLoader.HubScene, new RunSetup(selections));
         }
 
         private void Restart()
@@ -296,18 +317,77 @@ namespace ProjectHell
             players.Add(player);
         }
 
+        private void UpdatePerformanceOverlay()
+        {
+            if (Keyboard.current?.f3Key.wasPressedThisFrame == true)
+            {
+                showPerformance = !showPerformance;
+                performanceSeconds = worstFrame = 0f;
+                performanceFrames = 0;
+                performanceText = "Collecting frame samples...";
+            }
+            if (!showPerformance)
+                return;
+            float dt = Time.unscaledDeltaTime;
+            performanceSeconds += dt;
+            performanceFrames++;
+            worstFrame = Mathf.Max(worstFrame, dt);
+            if (performanceSeconds < 0.5f)
+                return;
+            performanceText = $"FPS {performanceFrames / performanceSeconds:0.0} | Frame {1000f * performanceSeconds / performanceFrames:0.00} ms\n" +
+                $"Worst {1000f * worstFrame:0.00} ms (sample)\nEnemies {conductor.Enemies.Count} | Projectiles {combat.ProjectileCount}\n" +
+                $"Pickups {pickups.Count} | Slow fields {combat.SlowFieldCount}";
+            performanceSeconds = worstFrame = 0f;
+            performanceFrames = 0;
+        }
+
+        private void UpdatePerformanceCapture()
+        {
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard?.f4Key.wasPressedThisFrame == true)
+            {
+                performanceCapture ??= new PerformanceCapture();
+                performanceCapture.Toggle(gameObject.scene.name);
+                return;
+            }
+            if (performanceCapture?.Active != true) return;
+            var phase = conductor.Ended ? PerformanceCapture.Phase.Results :
+                menuMode != MenuMode.Playing ? PerformanceCapture.Phase.Menu :
+                selectionInProgress ? PerformanceCapture.Phase.Upgrades :
+                resumeAt >= 0f ? PerformanceCapture.Phase.Countdown :
+                conductor.InHeavenShop ? PerformanceCapture.Phase.Shop :
+                conductor.PortalsReady ? PerformanceCapture.Phase.Portals :
+                conductor.BetweenWaves ? PerformanceCapture.Phase.LootBreak :
+                conductor.WaveInProgress ? PerformanceCapture.Phase.Combat : PerformanceCapture.Phase.PreWave;
+            performanceCapture.Record(phase, map.Seed, conductor.CurrentWave, conductor.TeamLevel, players.Count,
+                conductor.Enemies.Count, combat.ProjectileCount, pickups.Count, combat.SlowFieldCount,
+                conductor.DroppedWeaponCount, keyboard?.f8Key.wasPressedThisFrame == true);
+        }
+
+        private void OnDestroy() => performanceCapture?.Stop();
+
         private void OnGUI()
         {
+            using var sample = HudMarker.Auto();
+            bool repaint = Event.current.type == EventType.Repaint;
             if (menuMode != MenuMode.Playing)
             {
                 menu.Draw(MenuArea());
                 ActivePanel.Draw(StatsArea());
+                DrawPerformanceOverlay();
                 return;
             }
 
             GUI.Box(PauseButton(), "Pause");
+            if (hudTextFrame != Time.frameCount)
+            {
+                hudTextFrame = Time.frameCount;
+                hudStatus = $"Seed {map.Seed}   |   {conductor.Status}";
+                hudObjective = conductor.Objective;
+                hudBoss = conductor.BossStatus;
+            }
             GUILayout.BeginArea(new Rect(10, 10, 480, 200), GUI.skin.box);
-            GUILayout.Label($"Seed {map.Seed}   |   {conductor.Status}");
+            GUILayout.Label(hudStatus);
             if (conductor.BetweenWaves && !conductor.Paused)
                 GUILayout.Label(conductor.InHeavenShop ? "Walk up to an offer and press G / A to buy." :
                     conductor.PortalsReady ? "Enter Heaven to shop or Hell for boosted loot." :
@@ -316,10 +396,10 @@ namespace ProjectHell
                 GUILayout.Label(players[0].UsesKeyboard && !keyboardClaimed
                     ? "Keyboard / mouse or gamepad Start for P1"
                     : players[0].UsesKeyboard ? "Gamepad Start joins P2" : "Gamepad Start or keyboard Enter joins P2");
-            if (!conductor.PortalsReady && !conductor.InHeavenShop && !string.IsNullOrEmpty(conductor.Objective))
-                GUILayout.Label(conductor.Objective);
-            if (!string.IsNullOrEmpty(conductor.BossStatus))
-                GUILayout.Label(conductor.BossStatus);
+            if (!conductor.PortalsReady && !conductor.InHeavenShop && !string.IsNullOrEmpty(hudObjective))
+                GUILayout.Label(hudObjective);
+            if (!string.IsNullOrEmpty(hudBoss))
+                GUILayout.Label(hudBoss);
             GUILayout.EndArea();
             hud.Draw(players, conductor.Progression);
             if (!conductor.Paused)
@@ -340,7 +420,7 @@ namespace ProjectHell
             else if (resumeAt >= 0f)
                 GUI.Box(new Rect((Screen.width - 210f) * 0.5f, (Screen.height - 42f) * 0.5f, 210f, 42f),
                     $"Action resumes in {Mathf.CeilToInt(Mathf.Max(0f, resumeAt - Time.unscaledTime))}");
-            else if (!conductor.Paused)
+            else if (!conductor.Paused && repaint)
             {
                 for (int slot = 0; slot < players.Count; slot++)
                 {
@@ -361,6 +441,17 @@ namespace ProjectHell
                 if (GUI.Button(ContinueButton(), $"{action}   [N / View]"))
                     conductor.StartNextWaveEarly();
             }
+            DrawPerformanceOverlay();
+        }
+
+        private void DrawPerformanceOverlay()
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            if (showPerformance)
+                GUI.Box(new Rect(Mathf.Max(10f, Screen.width - 270f), 100f, 260f, 88f), performanceText);
+            if (performanceCapture != null && !string.IsNullOrEmpty(performanceCapture.Status))
+                GUI.Box(new Rect(Mathf.Max(10f, Screen.width - 340f), showPerformance ? 194f : 100f, 330f, 26f),
+                    performanceCapture.Status);
         }
 
         private RunStatsPanel ActivePanel => menuMode == MenuMode.Paused && showingControls ? controls : stats;

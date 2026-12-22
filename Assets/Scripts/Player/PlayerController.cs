@@ -30,14 +30,19 @@ namespace ProjectHell
         [SerializeField] private SpriteRenderer rightWeaponVisual;
         [SerializeField, Range(0f, 90f)] private float torsoTwistLimit = 90f;
         [SerializeField, Range(0f, 90f)] private float armSwingLimit = 90f;
-        [SerializeField, Min(0f)] private float aimAssistPadding = 0.25f;
-        [SerializeField, Min(0.5f)] private float aimAssistDistance = 8f;
-        [SerializeField, Range(0f, 15f)] private float turretAimAssistAngle = 3f;
+        [FormerlySerializedAs("aimAssistDistance")]
+        [SerializeField, Min(0.5f)] private float autoAimDistance = 8f;
+        [FormerlySerializedAs("turretAimAssistAngle")]
+        [FormerlySerializedAs("aimAssistAngle")]
+        [SerializeField, Range(0f, 15f)] private float autoAimAngle = 8f;
+        [SerializeField, Range(15f, 60f)] private float keyboardTurretAutoAimAngle = 45f;
+        [SerializeField, Min(0.5f)] private float keyboardTurretAutoAimDistance = 12f;
         [SerializeField, Min(1f)] private float bodyTurnSpeed = 720f;
         [SerializeField, Min(1f)] private float armTurnSpeed = 1080f;
         [SerializeField] private MonoBehaviour startingWeapon;
         [SerializeField] private MonoBehaviour[] weaponCatalog;
-        [SerializeField, Min(1)] private int maxHealth = 7;
+        [SerializeField, Min(1)] private int maxHealth = DamageRules.BasePlayerHealth;
+        [SerializeField, Min(0f)] private float postHitInvulnerabilityDuration = DamageRules.DefaultHitProtection;
         [SerializeField, Min(0f)] private float moveSpeed = 5f;
         [SerializeField, Min(0.7f)] private float pickupRange = 3f;
         [SerializeField, Min(0.1f)] private float moveAcceleration = 26f;
@@ -64,6 +69,8 @@ namespace ProjectHell
         private MapGenerationController map;
         private WeaponCombat combat;
         private LevelConductor conductor;
+        private bool InHub => conductor == null;
+        internal bool HubInputBlocked { get; set; }
         private Camera arenaCamera;
         private Gamepad gamepad;
         private Vector2 facing = Vector2.right;
@@ -72,9 +79,9 @@ namespace ProjectHell
         private bool turretMode;
         private bool dashedThisFrame;
         private Vector2 previousPosition;
-        private enum FirePattern { Forward, Split, FrontBack }
         private FirePattern firePattern;
         private bool mouseAimsLeft;
+        private CardinalAim cardinalAim = CardinalAim.West;
         private SpriteRenderer leftGuide;
         private SpriteRenderer rightGuide;
         private Vector2 moveVelocity;
@@ -138,6 +145,7 @@ namespace ProjectHell
         }
         private int permanentDamage;
         private int permanentMovement;
+        private int permanentAimAssist;
         internal int Money { get; private set; }
 
         public bool CanFight => health > 0 && !DeviceDisconnected;
@@ -153,7 +161,7 @@ namespace ProjectHell
         internal int MaxHealth => maxHealth;
         internal Color PlayerColor => playerColor;
         internal string Condition => health <= 0 ? "Eliminated" : DeviceDisconnected ? "Reconnect with Start" :
-            turretMode ? "Turret mode" : Invulnerable ? "Dashing" : Time.time < dashReadyAt ? "Dash recovering" : "Dash ready";
+            Invulnerable ? "Dashing" : Time.time < damageReadyAt ? "Hit protected" : turretMode ? "Turret mode" : Time.time < dashReadyAt ? "Dash recovering" : "Dash ready";
 
         internal void Initialize(MapGenerationController layout, WeaponCombat weaponCombat, LevelConductor encounters,
             Camera view, Gamepad pad, Color color, string selectedWeapon = null)
@@ -164,9 +172,10 @@ namespace ProjectHell
             arenaCamera = view;
             gamepad = pad;
             playerColor = color;
-            maxHealth += GlobalProgression.Rank(0);
-            permanentDamage = GlobalProgression.Rank(1);
+            maxHealth += GlobalProgression.Rank(0) * DamageRules.HealthPerRank;
+            permanentDamage = GlobalProgression.Rank(1) * DamageRules.DamagePerRank;
             permanentMovement = GlobalProgression.Rank(2);
+            permanentAimAssist = GlobalProgression.Rank(GlobalProgression.AimAssistStat);
             health = maxHealth;
             loadout.Initialize(startingWeapon, weaponCatalog, selectedWeapon);
             StartingWeaponName = EquippedWeapon(1)?.DisplayName;
@@ -239,6 +248,7 @@ namespace ProjectHell
 
         private void UpdateBodyPose(bool dashing, Vector2? cursor)
         {
+            Vector2 previousLeftShot = leftShotHeading, previousRightShot = rightShotHeading;
             bool frontBack = !turretMode && firePattern == FirePattern.FrontBack;
             bool leftShoulderAboveRight = leftShoulderOffset.y >= rightShoulderOffset.y;
             Vector2 torsoAim = turretMode ? leftAim + rightAim : facing;
@@ -301,16 +311,13 @@ namespace ProjectHell
             leftPivot.position = transform.TransformPoint(heading * leftShoulderOffset);
             rightPivot.position = transform.TransformPoint(heading * rightShoulderOffset);
             UpdateScarf(heading);
+            bool forwardMode = !turretMode && firePattern == FirePattern.Forward;
             Vector2? sharedTarget = null;
-            if (!turretMode && firePattern == FirePattern.Forward)
+            if (forwardMode)
             {
-                sharedTarget = cursor;
-                if (!UsesKeyboard)
-                {
-                    float halfWidth = Vector2.Distance(leftPivot.position, rightPivot.position) * 0.5f + aimAssistPadding;
-                    sharedTarget = combat.FindAimAssistPoint(transform.position, facing, leftPivot.position,
-                        rightPivot.position, halfWidth, aimAssistDistance);
-                }
+                // Both input devices use the same neutral convergence point.
+                // Each shoulder independently auto aims from its nominal forward heading.
+                sharedTarget = ProjectileAim.ForwardAimPoint(transform.position, facing, autoAimDistance);
             }
 
             Vector2? leftTarget = turretMode && mouseAimsLeft ? cursor : sharedTarget;
@@ -322,28 +329,49 @@ namespace ProjectHell
                 leftShotHeading = leftAim;
                 rightShotHeading = rightAim;
             }
+            else if (!turretMode && ProjectileAim.IsSplit(firePattern))
+            {
+                // Split headings are defined by input facing, not by arm animation or a target.
+                PoseArm(leftAim, upperHeading, ref leftArmSwing);
+                PoseArm(rightAim, upperHeading, ref rightArmSwing);
+                leftShotHeading = leftAim;
+                rightShotHeading = rightAim;
+            }
             else
             {
                 leftShotHeading = PoseAndAimArm(leftPivot, leftAim, leftTarget, upperHeading, ref leftArmSwing);
                 rightShotHeading = PoseAndAimArm(rightPivot, rightAim, rightTarget, upperHeading, ref rightArmSwing);
             }
-            if (turretMode && UsesKeyboard)
+            bool keyboardTurret = turretMode && UsesKeyboard;
+            bool cardinalLeft = keyboardTurret && ProjectileAim.IsCardinalTurretHand(mouseAimsLeft, true);
+            bool cardinalRight = keyboardTurret && ProjectileAim.IsCardinalTurretHand(mouseAimsLeft, false);
+            // Anchor the keyboard hand to an exact cardinal instead of the smoothed arm pose.
+            if (cardinalLeft) leftShotHeading = ProjectileAim.CardinalHeading(cardinalAim);
+            if (cardinalRight) rightShotHeading = ProjectileAim.CardinalHeading(cardinalAim);
+            bool activeLeft = UsesKeyboard ? cardinalLeft || cursor.HasValue :
+                !turretMode || gamepad.leftStick.ReadValue().sqrMagnitude > 0.0001f;
+            bool activeRight = UsesKeyboard ? cardinalRight || cursor.HasValue :
+                !turretMode || gamepad.rightStick.ReadValue().sqrMagnitude > 0.0001f;
+            bool autoAimEnabled = GameSettingsMenu.AutoAimEnabled;
+            if (turretMode)
             {
-                if (mouseAimsLeft)
-                    rightShotHeading = rightAim;
-                else
-                    leftShotHeading = leftAim;
+                // Preserve the parked arm's shot, but keep raw input separate for torso pose.
+                if (!activeLeft) leftShotHeading = autoAimEnabled ? previousLeftShot : leftAim;
+                if (!activeRight) rightShotHeading = autoAimEnabled ? previousRightShot : rightAim;
             }
-            if (turretMode && turretAimAssistAngle > 0f)
+            float coneAngle = EffectiveAutoAimAngle;
+            if (!InHub && autoAimEnabled)
             {
-                bool assistLeft = UsesKeyboard ? mouseAimsLeft && cursor.HasValue :
-                    gamepad.leftStick.ReadValue().sqrMagnitude > 0.0001f;
-                bool assistRight = UsesKeyboard ? !mouseAimsLeft && cursor.HasValue :
-                    gamepad.rightStick.ReadValue().sqrMagnitude > 0.0001f;
-                if (assistLeft)
-                    leftShotHeading = combat.AssistTurretAim(leftPivot.position, leftShotHeading, turretAimAssistAngle, aimAssistDistance);
-                if (assistRight)
-                    rightShotHeading = combat.AssistTurretAim(rightPivot.position, rightShotHeading, turretAimAssistAngle, aimAssistDistance);
+                // The cone limits arm movement on BOTH sides of its intended line, including
+                // the outward side of Front/Back. Never write target headings to facing/leftAim/rightAim.
+                if (ProjectileAim.ShouldAutoAim(autoAimEnabled, activeLeft))
+                    leftShotHeading = combat.AutoAim(leftPivot.position, leftShotHeading,
+                        cardinalLeft ? EffectiveCardinalAutoAimAngle : coneAngle,
+                        cardinalLeft ? EffectiveCardinalAutoAimDistance : autoAimDistance);
+                if (ProjectileAim.ShouldAutoAim(autoAimEnabled, activeRight))
+                    rightShotHeading = combat.AutoAim(rightPivot.position, rightShotHeading,
+                        cardinalRight ? EffectiveCardinalAutoAimAngle : coneAngle,
+                        cardinalRight ? EffectiveCardinalAutoAimDistance : autoAimDistance);
             }
             leftPivot.rotation = ArmArtRotation(leftShotHeading, leftArmArtRotation);
             rightPivot.rotation = ArmArtRotation(rightShotHeading, rightArmArtRotation);
@@ -381,7 +409,9 @@ namespace ProjectHell
             if (hasTargetDirection)
                 direction.Normalize();
             Vector2 posedHeading = PoseArm(hasTargetDirection ? direction : aim, upperHeading, ref swing);
-            return hasTargetDirection ? direction : posedHeading;
+            // Forward converges exactly at the shared point; turret aim on both
+            // devices follows the same physical arm swing/turn constraints.
+            return hasTargetDirection && !turretMode ? direction : posedHeading;
         }
 
         private Vector2 MouseWorldPosition(Mouse mouse)
@@ -400,35 +430,72 @@ namespace ProjectHell
 
         internal void EnterArena(Vector2 position)
         {
-            UpdateWeapons(false, false, false);
+            if (!InHub) UpdateWeapons(false, false, false);
             transform.position = position;
             moveVelocity = Velocity = Vector2.zero;
             dashRemaining = 0f;
-            if (conductor.InHeavenShop)
+            if (InHub || conductor.InHeavenShop)
                 turretMode = false;
             scarf?.Reset();
         }
         internal WeaponLoadout.Entry RollWeapon(System.Random random, GameObject owner, WeaponRarity rarity,
-            ISet<string> excludedNames = null) => loadout.RollWeapon(random, owner, rarity, excludedNames);
+            int level, WeaponGenerationSettings settings, ISet<string> excludedNames = null) =>
+            loadout.RollWeapon(random, owner, rarity, level, settings, excludedNames);
         internal WeaponLoadout.Entry SwapWeapon(WeaponLoadout.Entry entry, int hand) => loadout.Swap(entry, hand);
+
+        internal WeaponLoadout.Entry CreateTestWeapon(string weapon, GameObject owner, WeaponRarity? rarity, System.Random random)
+        {
+            if (conductor == null || !conductor.TestingMode) return null;
+            return loadout.CreateTestWeapon(weapon, owner, rarity, random, conductor.TestWeaponLevel, conductor.GenerationSettings);
+        }
+
+        internal bool EquipTestWeapon(string weapon, int hand, WeaponRarity? rarity, System.Random random)
+        {
+            if (conductor == null || !conductor.TestingMode || hand < 0 || hand > 1) return false;
+            var entry = CreateTestWeapon(weapon, gameObject, rarity, random);
+            if (entry == null) return false;
+            var old = loadout.Swap(entry, hand);
+            if (old?.Weapon is MonoBehaviour component) Destroy(component);
+            return true;
+        }
+
+        internal void StopTestWeapons()
+        {
+            if (conductor != null && conductor.TestingMode) UpdateWeapons(false, false, false);
+        }
+
+        internal void RestoreTestHealth()
+        {
+            if (conductor == null || !conductor.TestingMode) return;
+            health = maxHealth;
+            damageReadyAt = 0f;
+            body.enabled = true;
+            if (headVisual != null) headVisual.enabled = headVisual.sprite != null;
+            leftArm.enabled = rightArm.enabled = true;
+            scarf?.Show();
+        }
         internal void AddMoney(int amount) => Money += amount;
         internal bool BuyHealing()
         {
-            if (Money < 4 || health >= maxHealth)
+            if (Money < DamageRules.ShopHealCost || health <= 0 || health >= maxHealth)
                 return false;
-            Money -= 4;
-            health = Mathf.Min(maxHealth, health + 2);
+            Money -= DamageRules.ShopHealCost;
+            health = DamageRules.AfterHealing(health, maxHealth, DamageRules.ShopHeal);
             return true;
         }
-        internal int DamageBonus => permanentDamage + upgradeRanks[(int)PlayerUpgrade.WeaponDamage];
+        internal int DamageBonus => permanentDamage + upgradeRanks[(int)PlayerUpgrade.WeaponDamage] * DamageRules.DamagePerRank;
         internal float WeaponCooldownScale => CooldownMultiplier(PlayerUpgrade.FireRate);
         private float MoveSpeed => moveSpeed * (1f + 0.05f * permanentMovement + 0.1f * upgradeRanks[(int)PlayerUpgrade.Movement]);
         private float DashDistance => dashDistance * (1f + 0.1f * upgradeRanks[(int)PlayerUpgrade.DashDistance]);
         private float DashCooldown => dashCooldown * CooldownMultiplier(PlayerUpgrade.DashRecovery);
+        private float EffectiveAutoAimAngle => ProjectileAim.EffectiveAutoAimAngle(autoAimAngle, permanentAimAssist);
+        private float EffectiveCardinalAutoAimAngle => ProjectileAim.EffectiveCardinalAutoAimAngle(keyboardTurretAutoAimAngle, permanentAimAssist);
+        private float EffectiveCardinalAutoAimDistance => Mathf.Max(autoAimDistance, keyboardTurretAutoAimDistance);
 
         internal IEnumerable<StatLine> ReadStats()
         {
             yield return new StatLine("Health", $"{health}/{maxHealth}");
+            yield return new StatLine("Post-hit invulnerability", $"{postHitInvulnerabilityDuration:0.##} s");
             yield return new StatLine("Run money", $"{Money}");
             yield return new StatLine("Status", Condition);
             yield return new StatLine("Move speed", $"{MoveSpeed:0.##} units/s");
@@ -440,6 +507,11 @@ namespace ProjectHell
             yield return new StatLine("Dash steering limit and speed", $"{dashSteeringLimit:0.#}° / {dashSteeringSpeed:0.#}°/s");
             yield return new StatLine("Dash exit momentum", $"{dashExitMomentum:P0}");
             yield return new StatLine("Damage bonus", $"+{DamageBonus}");
+            yield return new StatLine("Auto aim", GameSettingsMenu.AutoAimEnabled
+                ? $"{EffectiveAutoAimAngle:0.#} degree cone half-angle" : "Off");
+            if (UsesKeyboard)
+                yield return new StatLine("Turret WASD auto aim", GameSettingsMenu.AutoAimEnabled
+                    ? $"{EffectiveCardinalAutoAimAngle:0.#} degree half-angle / {EffectiveCardinalAutoAimDistance:0.#} units" : "Off");
             yield return new StatLine("Weapon cooldown modifier", $"{WeaponCooldownScale:P0} of weapon cooldown");
         }
 
@@ -456,10 +528,11 @@ namespace ProjectHell
         private void Update()
         {
             Velocity = Vector2.zero;
-            if (!CanFight || conductor.Ended || conductor.Paused)
+            if (!CanFight || (InHub ? HubInputBlocked : conductor.Ended || conductor.Paused))
             {
                 leftGuide.enabled = rightGuide.enabled = false;
-                UpdateWeapons(false, false, false);
+                if (InHub) moveVelocity = Vector2.zero;
+                if (!InHub) UpdateWeapons(false, false, false);
                 return;
             }
 
@@ -467,14 +540,14 @@ namespace ProjectHell
             Mouse mouse = gamepad == null ? Mouse.current : null;
             Vector2 movement = gamepad != null ? gamepad.leftStick.ReadValue() : ReadMovement(keyboard);
             Vector2 aim = gamepad != null ? gamepad.rightStick.ReadValue() : Vector2.zero;
-            bool inShop = conductor.InHeavenShop;
-            if (inShop && (keyboard?.gKey.wasPressedThisFrame == true || gamepad?.buttonSouth.wasPressedThisFrame == true))
+            bool inShop = InHub || conductor.InHeavenShop;
+            if (!InHub && inShop && (keyboard?.gKey.wasPressedThisFrame == true || gamepad?.buttonSouth.wasPressedThisFrame == true))
                 conductor.BuyNearby(this);
             bool toggleTurret = keyboard?.tKey.wasPressedThisFrame == true ||
                 gamepad?.rightStickButton.wasPressedThisFrame == true;
-            if (keyboard?.qKey.wasPressedThisFrame == true || gamepad?.leftShoulder.wasPressedThisFrame == true)
+            if (!InHub && (keyboard?.qKey.wasPressedThisFrame == true || gamepad?.leftShoulder.wasPressedThisFrame == true))
                 conductor.PickUpWeapon(this, 0);
-            else if (keyboard?.eKey.wasPressedThisFrame == true || gamepad?.rightShoulder.wasPressedThisFrame == true)
+            else if (!InHub && (keyboard?.eKey.wasPressedThisFrame == true || gamepad?.rightShoulder.wasPressedThisFrame == true))
                 conductor.PickUpWeapon(this, 1);
             if (toggleTurret && !Invulnerable && !inShop)
             {
@@ -484,8 +557,9 @@ namespace ProjectHell
                 {
                     lowerTargetHeading = lowerHeading;
                     mouseAimsLeft = false;
-                    leftAim = leftShotHeading;
-                    rightAim = rightShotHeading;
+                    if (UsesKeyboard)
+                        cardinalAim = ProjectileAim.NearestCardinal(leftAim);
+                    // Retain the raw pattern aim; the previous shot headings are held separately.
                 }
             }
             if (mouse != null)
@@ -496,12 +570,13 @@ namespace ProjectHell
                 {
                     if (mouse?.middleButton.wasPressedThisFrame == true)
                     {
-                        if (mouseAimsLeft)
-                            leftAim = leftShotHeading;
-                        else
-                            rightAim = rightShotHeading;
                         mouseAimsLeft = !mouseAimsLeft;
                     }
+                    cardinalAim = ReadCardinalAim(keyboard, cardinalAim);
+                    if (mouseAimsLeft)
+                        rightAim = ProjectileAim.CardinalHeading(cardinalAim);
+                    else
+                        leftAim = ProjectileAim.CardinalHeading(cardinalAim);
                     Transform pivot = mouseAimsLeft ? ArmPivot(leftArm, leftArmVisual) : ArmPivot(rightArm, rightArmVisual);
                     Vector2 handAim = aim + (Vector2)(transform.position - pivot.position);
                     if (mouse != null && handAim.sqrMagnitude > 0.0001f)
@@ -523,16 +598,8 @@ namespace ProjectHell
             else
             {
                 if (keyboard?.fKey.wasPressedThisFrame == true || gamepad?.buttonEast.wasPressedThisFrame == true)
-                    firePattern = (FirePattern)(((int)firePattern + 1) % 3);
-                if (aim.sqrMagnitude > 0.0001f)
-                    facing = aim.normalized;
-                leftAim = firePattern == FirePattern.FrontBack ? -facing : facing;
-                rightAim = facing;
-                if (firePattern == FirePattern.Split)
-                {
-                    leftAim = Quaternion.Euler(0f, 0f, 18f) * facing;
-                    rightAim = Quaternion.Euler(0f, 0f, -18f) * facing;
-                }
+                    firePattern = ProjectileAim.NextPattern(firePattern);
+                UpdatePatternAim(aim);
             }
 
             if ((keyboard?.spaceKey.wasPressedThisFrame == true || gamepad?.buttonSouth.wasPressedThisFrame == true)
@@ -581,7 +648,7 @@ namespace ProjectHell
                     ? moveBraking
                     : moveAcceleration;
                 moveVelocity = Vector2.MoveTowards(moveVelocity, desired, rate * Time.deltaTime);
-                Vector2 travel = map.ApplyHazards(this, moveVelocity * combat.SlowFieldMultiplier(previousPosition)) * Time.deltaTime;
+                Vector2 travel = map.ApplyHazards(this, moveVelocity * (InHub ? 1f : combat.SlowFieldMultiplier(previousPosition))) * Time.deltaTime;
                 if (!CanFight)
                     return;
                 transform.position = map.Move(previousPosition, travel, CollisionRadius);
@@ -596,22 +663,33 @@ namespace ProjectHell
                 Velocity = ((Vector2)transform.position - previousPosition) / Time.deltaTime;
         }
 
+        private void UpdatePatternAim(Vector2 input)
+        {
+            facing = ProjectileAim.ResolveFacing(input, facing);
+            leftAim = ProjectileAim.PatternHeading(facing, true, firePattern);
+            rightAim = ProjectileAim.PatternHeading(facing, false, firePattern);
+        }
+
         private void LateUpdate()
         {
-            if (!CanFight || conductor.Ended || conductor.Paused)
+            if (!CanFight || (InHub ? HubInputBlocked : conductor.Ended || conductor.Paused))
                 return;
 
             Mouse mouse = UsesKeyboard ? Mouse.current : null;
             // The camera has finished following and zooming for this frame.
             Vector2? cursor = mouse != null ? MouseWorldPosition(mouse) : (Vector2?)null;
+            // Sample mouse direction again after camera/movement updates so the
+            // neutral mouse heading matches the actual reticle direction this frame.
+            if (!turretMode && cursor.HasValue)
+                UpdatePatternAim(cursor.Value - (Vector2)transform.position);
             UpdateBodyPose(dashedThisFrame, cursor);
-            UpdateAimGuide(leftGuide, ArmPivot(leftArm, leftArmVisual), leftShotHeading);
-            UpdateAimGuide(rightGuide, ArmPivot(rightArm, rightArmVisual), rightShotHeading);
+            if (!InHub) UpdateAimGuide(leftGuide, ArmPivot(leftArm, leftArmVisual), leftShotHeading);
+            if (!InHub) UpdateAimGuide(rightGuide, ArmPivot(rightArm, rightArmVisual), rightShotHeading);
             if (dashedThisFrame)
                 AddDashGhosts(previousPosition, transform.position);
             body.color = Invulnerable ? Color.white : Time.time < damageReadyAt ? Color.Lerp(bodyTint, Color.red, 0.5f) : bodyTint;
 
-            UpdateWeapons(WantsToFire(mouse?.rightButton ?? gamepad?.leftTrigger),
+            if (!InHub) UpdateWeapons(WantsToFire(mouse?.rightButton ?? gamepad?.leftTrigger),
                 WantsToFire(mouse?.leftButton ?? gamepad?.rightTrigger), !conductor.InHeavenShop);
         }
 
@@ -627,17 +705,18 @@ namespace ProjectHell
             get
             {
                 if (turretMode)
-                    return UsesKeyboard ? (mouseAimsLeft ? "Turret · Mouse aims left" : "Turret · Mouse aims right") : "Turret · Dual stick";
-                return firePattern == FirePattern.FrontBack ? "Front / Back" : firePattern.ToString();
+                    return UsesKeyboard ? (mouseAimsLeft ? $"Turret: L Mouse / R WASD ({cardinalAim})" : $"Turret: L WASD ({cardinalAim}) / R Mouse") : "Turret - Dual stick";
+                return ProjectileAim.PatternLabel(firePattern);
             }
         }
 
         public void TakeDamage(int amount)
         {
-            if (amount <= 0 || !CanFight || Invulnerable || Time.time < damageReadyAt)
+            bool testInvulnerable = conductor != null && conductor.TestingMode && conductor.TestInvulnerable;
+            if (!DamageRules.CanTakeDamage(amount, CanFight, Invulnerable, testInvulnerable, Time.time, damageReadyAt))
                 return;
-            health = Mathf.Max(0, health - amount);
-            damageReadyAt = Time.time + 0.7f;
+            health = DamageRules.AfterDamage(health, amount);
+            damageReadyAt = Time.time + postHitInvulnerabilityDuration;
             if (health == 0)
             {
                 body.enabled = false;
@@ -663,8 +742,8 @@ namespace ProjectHell
             upgradeRanks[(int)upgrade]++;
             if (upgrade == PlayerUpgrade.Health)
             {
-                maxHealth++;
-                health++;
+                maxHealth += DamageRules.HealthPerRank;
+                health = DamageRules.AfterHealing(health, maxHealth, DamageRules.HealthPerRank);
             }
         }
 
@@ -713,6 +792,21 @@ namespace ProjectHell
                 distanceToGhost += spacing;
             }
             distanceToGhost -= distance;
+        }
+
+        private static CardinalAim ReadCardinalAim(Keyboard keyboard, CardinalAim previous)
+        {
+            if (keyboard == null) return previous;
+            CardinalAim pressed = CardinalAim.None, held = CardinalAim.None;
+            if (keyboard.wKey.wasPressedThisFrame) pressed |= CardinalAim.North;
+            if (keyboard.aKey.wasPressedThisFrame) pressed |= CardinalAim.West;
+            if (keyboard.sKey.wasPressedThisFrame) pressed |= CardinalAim.South;
+            if (keyboard.dKey.wasPressedThisFrame) pressed |= CardinalAim.East;
+            if (keyboard.wKey.isPressed) held |= CardinalAim.North;
+            if (keyboard.aKey.isPressed) held |= CardinalAim.West;
+            if (keyboard.sKey.isPressed) held |= CardinalAim.South;
+            if (keyboard.dKey.isPressed) held |= CardinalAim.East;
+            return ProjectileAim.SelectCardinal(previous, pressed, held);
         }
 
         private static Vector2 ReadMovement(Keyboard keyboard)

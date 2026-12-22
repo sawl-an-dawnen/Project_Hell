@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Profiling;
 
 namespace ProjectHell
 {
@@ -7,15 +8,17 @@ namespace ProjectHell
     {
         private const float Skin = 0.0001f;
         private const float SimultaneousContact = 0.000001f;
+        private static readonly ProfilerMarker SweepMarker = new ProfilerMarker("ProjectHell.Terrain.Sweep");
 
         internal static Vector2 Move(IReadOnlyList<Rect> walls, Vector2 position, Vector2 displacement,
-            float radius, bool slide, out bool collided)
+            float radius, bool slide, out bool collided, int[] rowStarts = null, float bottom = 0f)
         {
             collided = false;
             // In 2D the first impact can leave one sliding axis. A second can stop it.
             for (int pass = 0; pass < 2; pass++)
             {
-                if (!Sweep(walls, position, displacement, radius, out float time, out bool blockX, out bool blockY))
+                if (!Sweep(walls, position, displacement, radius, out float time, out bool blockX, out bool blockY,
+                    rowStarts, bottom))
                     return position + displacement;
 
                 collided = true;
@@ -35,16 +38,31 @@ namespace ProjectHell
         }
 
         internal static bool Sweep(IReadOnlyList<Rect> walls, Vector2 origin, Vector2 displacement,
-            float clearance, out float time, out bool blockX, out bool blockY)
+            float clearance, out float time, out bool blockX, out bool blockY,
+            int[] rowStarts = null, float bottom = 0f)
         {
+            using var sample = SweepMarker.Auto();
             time = 1f;
             blockX = blockY = false;
             if (displacement.x == 0f && displacement.y == 0f)
                 return false;
 
-            bool hit = false;
-            foreach (Rect wall in walls)
+            // Walls are horizontal runs of one-cell height, stored in row order.
+            // Include boundary rows conservatively; the original narrow phase decides contacts.
+            int first = 0, end = walls.Count;
+            if (rowStarts != null)
             {
+                float y = origin.y + displacement.y;
+                int low = Mathf.FloorToInt(Mathf.Min(origin.y, y) - clearance - bottom) - 1;
+                int high = Mathf.FloorToInt(Mathf.Max(origin.y, y) + clearance - bottom) + 1;
+                int rows = rowStarts.Length - 1;
+                first = rowStarts[Mathf.Clamp(low, 0, rows)];
+                end = rowStarts[Mathf.Clamp(high + 1, 0, rows)];
+            }
+            bool hit = false;
+            for (int i = first; i < end; i++)
+            {
+                Rect wall = walls[i];
                 if (!AxisInterval(origin.x, displacement.x, wall.xMin - clearance, wall.xMax + clearance,
                         out float enterX, out float exitX) ||
                     !AxisInterval(origin.y, displacement.y, wall.yMin - clearance, wall.yMax + clearance,

@@ -40,7 +40,8 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   threat: 4
-  maxHealth: 7
+  maxHealth: 70
+  contactDamage: 10
   experience: 5
   speed: 2.15
   radius: 0.32
@@ -62,4 +63,4 @@ MonoBehaviour:
   chargeDistance: 5.6
   chargeSpeed: 12
   recoveryDuration: 0.55
-  damage: 1
+  damage: 10

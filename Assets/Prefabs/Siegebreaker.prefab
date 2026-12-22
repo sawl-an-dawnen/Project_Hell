@@ -40,7 +40,8 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   threat: 20
-  maxHealth: 110
+  maxHealth: 1100
+  contactDamage: 10
   experience: 28
   experienceDropRate: 1
   moneyDropRate: 1
@@ -66,4 +67,4 @@ MonoBehaviour:
   chargeDistance: 7.5
   chargeSpeed: 14.5
   recoveryDuration: 0.75
-  damage: 2
+  damage: 20

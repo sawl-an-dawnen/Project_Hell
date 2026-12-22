@@ -7,6 +7,8 @@ namespace ProjectHell
     internal static class RunSceneLoader
     {
         internal const string StartScene = "Assets/Scenes/StartMenu.unity";
+        internal const string HubScene = "Assets/Scenes/Hub.unity";
+        internal const string TestingScene = "Assets/Scenes/TestingGround.unity";
         internal const string StandardArena = "Assets/Scenes/Standard.unity";
         private static string pendingScene;
         private static RunSetup pendingSetup;

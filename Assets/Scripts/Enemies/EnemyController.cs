@@ -1,13 +1,15 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Profiling;
 
 namespace ProjectHell
 {
     public sealed class EnemyController : MonoBehaviour
     {
         [SerializeField, Min(1)] private int threat = 2;
-        [SerializeField, Min(1)] private int maxHealth = 3;
+        [SerializeField, Min(1)] private int maxHealth = 30;
+        [SerializeField, Min(0)] private int contactDamage = 10;
         [SerializeField, Min(1)] private int experience = 2;
         [SerializeField, Range(0f, 1f)] private float experienceDropRate = 1f;
         [SerializeField, Range(0f, 1f)] private float moneyDropRate = 0.65f;
@@ -28,8 +30,12 @@ namespace ProjectHell
         private Quaternion bodyPose;
         private Vector3 bodyOffset;
         private int health;
+        private bool stationaryTestTarget;
+        internal event Action<int, bool> TestDamageApplied;
+        internal void SetStationaryTestTarget(bool stationary) => stationaryTestTarget = stationary;
         private float slowMultiplier = 1f;
         private float slowUntil;
+        private static readonly ProfilerMarker EnemyMarker = new ProfilerMarker("ProjectHell.Enemy.Update");
 
         public int Threat => threat;
         public int Experience => experience;
@@ -38,6 +44,7 @@ namespace ProjectHell
         internal float GoldDropRate => goldDropRate;
         internal float WeaponDropRate => weaponDropRate;
         public Bounds HitBounds => new Bounds(transform.position, new Vector3(radius * 2f, radius * 2f, 0f));
+        internal float HitRadius => radius;
         internal int Health => health;
         internal int MaxHealth => maxHealth;
         public event Action<EnemyController> Defeated;
@@ -57,8 +64,15 @@ namespace ProjectHell
 
         private void Update()
         {
+            using var sample = EnemyMarker.Auto();
             if (Time.deltaTime <= 0f)
                 return;
+
+            if (stationaryTestTarget)
+            {
+                body.color = Color.Lerp(body.color, bodyTint, 8f * Time.deltaTime);
+                return;
+            }
 
             PlayerController target = null;
             float closest = float.PositiveInfinity;
@@ -82,6 +96,7 @@ namespace ProjectHell
             float speedMultiplier = Time.time < slowUntil ? slowMultiplier : 1f;
             if (charge != null && charge.Advance(target, players, map, radius, speedMultiplier))
             {
+                combat.UpdateEnemyPosition(this);
                 FaceMovement(position);
                 return;
             }
@@ -97,12 +112,13 @@ namespace ProjectHell
                 speedMultiplier *= dodger.SpeedMultiplier;
             Vector2 step = Vector2.ClampMagnitude(waypoint - position, speed * speedMultiplier * Time.deltaTime);
             transform.position = map.Move(position, step, radius);
+            combat.UpdateEnemyPosition(this);
             FaceMovement(position);
             if (steering is EnemyProjectileAttack attack)
                 attack.TryFire(transform.position, target, map, combat);
             if ((targetPosition - (Vector2)transform.position).sqrMagnitude < Mathf.Pow(radius + PlayerController.CollisionRadius, 2) &&
                 map.CanMoveStraight(transform.position, targetPosition, 0f))
-                target.TakeDamage(1);
+                target.TakeDamage(contactDamage);
         }
 
         private void FaceMovement(Vector2 previousPosition)
@@ -132,12 +148,14 @@ namespace ProjectHell
             }
         }
 
-        public void TakeDamage(int damage)
+        public void TakeDamage(int damage, bool critical = false)
         {
             if (health <= 0 || damage <= 0)
                 return;
 
-            health -= damage;
+            int applied = Mathf.Min(health, damage);
+            health -= applied;
+            TestDamageApplied?.Invoke(applied, critical);
             body.color = Color.white;
             if (health <= 0)
             {
